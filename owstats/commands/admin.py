@@ -158,7 +158,7 @@ async def ow_unban(bot: Bot, ev: Event):
         await send_text(bot, ev, f"ℹ️ 用户 {tokens[0]} 的【{tokens[1]}】当前未被封禁")
 
 
-@sv_ow_admin.on_fullmatch("封禁列表", block=True)
+@sv_ow_admin.on_fullmatch("黑名单", block=True)
 async def ow_ban_list(bot: Bot, ev: Event):
     from .. import violation
 
@@ -193,6 +193,6 @@ ow后端部署日志 / ow后端日志
 ow后端连通      探测后端是否可达
 ow维护 开|关    临时关闭普通用户查询
 ow封禁 / ow解封 <用户ID> <指令名>
-ow封禁列表      查看生效中的封禁
+ow黑名单        查看生效中的封禁
 """,
     )
