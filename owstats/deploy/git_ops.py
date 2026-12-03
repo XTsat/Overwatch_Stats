@@ -2,8 +2,9 @@
 
 使用 asyncio.create_subprocess_exec 异步执行 git 命令，不阻塞事件循环。
 
-支持 GitHub 加速代理：当 clone 出现 RPC 失败、HTTP/2 流错误、early EOF 等
-网络错误时，自动通过加速代理重试。代理地址优先级：自定义 > 主 > 备。
+**加速复用 GsCore**：插件不再自带一套 GitHub 代理配置。克隆/拉取失败且判定为
+网络错误时，直接调 GsCore 的 ``build_mirror_url`` 按「Git镜像源」配置重写地址重试；
+GsCore 没配镜像时退回内置的两个公共加速前缀。
 """
 from __future__ import annotations
 
@@ -17,11 +18,11 @@ from gsuid_core.logger import logger
 # Windows 下 subprocess 需要避免控制台窗口弹出
 _CREATIONFLAGS = 0x08000000 if sys.platform == "win32" else 0
 
-# 默认 GitHub 加速代理地址（按优先级排列）
+# GsCore 没配镜像时的兜底加速前缀（按优先级排列）
 DEFAULT_PROXY_PRIMARY = "https://gh.llkk.cc/"
 DEFAULT_PROXY_FALLBACK = "https://gh-proxy.com/"
 
-# 网络错误关键词：出现这些关键词时判定为需要使用代理重试
+# 网络错误关键词：出现这些关键词时判定为需要使用加速重试
 _NETWORK_ERROR_PATTERNS = [
     r"RPC failed",
     r"HTTP/2 stream",
@@ -62,48 +63,44 @@ def _is_network_error(stderr: str) -> bool:
 
 
 def _apply_proxy(repo_url: str, proxy_base: str) -> str:
-    """将 GitHub URL 转换为加速代理 URL。
-
-    Args:
-        repo_url: 原始仓库 URL，如 https://github.com/user/repo.git
-        proxy_base: 代理基础地址，如 https://gh.llkk.cc/
-
-    Returns:
-        代理 URL，如 https://gh.llkk.cc/https://github.com/user/repo.git
-    """
+    """把 GitHub URL 转成加速前缀形式（``<前缀><原 URL>``）。"""
     proxy_base = proxy_base.rstrip("/") + "/"
-    # 避免重复代理
-    if repo_url.startswith(proxy_base) or "/gh-proxy" in repo_url or "gh.llkk.cc" in repo_url:
+    if repo_url.startswith(proxy_base):
         return repo_url
     return f"{proxy_base}{repo_url}"
 
 
-def _get_proxy_list(config: dict | None) -> list[str]:
-    """从配置获取代理地址列表（按优先级排列）。
+def core_mirror_prefixes() -> list[str]:
+    """读 GsCore「Git镜像源」配置，返回可用作反代前缀的地址列表。
 
-    优先级：自定义代理 > 主代理 > 备代理
+    只取「反代前缀」形态（形如 ``https://ghproxy.mihomo.me/``）：镜像源
+    （gitcode/cnb）是扁平镜像，只对官方插件有效，这里不适用。
+    GsCore 没配或读不到时返回空列表，由调用方决定是否用兜底前缀。
     """
-    if not config:
+    try:
+        from gsuid_core.utils.plugins_config.gs_config import core_plugins_config
+    except ImportError:
         return []
+    try:
+        mirror = str(core_plugins_config.get_config("GitMirror").data or "").strip()
+    except Exception as exc:  # noqa: BLE001 - 老版本 GsCore 可能没有这项
+        logger.debug(f"[OverstatsDeploy] 读取 GsCore Git镜像源失败: {exc}")
+        return []
+    if not mirror or not mirror.startswith(("http://", "https://")):
+        return []
+    # 镜像源（gitcode/cnb）是扁平镜像，不做前缀拼接
+    if "gscore-mirror" in mirror:
+        return []
+    return [mirror]
 
-    proxies: list[str] = []
 
-    # 自定义代理（最高优先级）
-    custom = str(config.get("github_proxy_custom", "") or "").strip()
-    if custom:
-        proxies.append(custom)
-
-    # 主代理
-    primary = str(config.get("github_proxy_primary", DEFAULT_PROXY_PRIMARY) or DEFAULT_PROXY_PRIMARY).strip()
-    if primary and primary not in proxies:
-        proxies.append(primary)
-
-    # 备代理
-    fallback = str(config.get("github_proxy_fallback", DEFAULT_PROXY_FALLBACK) or DEFAULT_PROXY_FALLBACK).strip()
-    if fallback and fallback not in proxies:
-        proxies.append(fallback)
-
-    return proxies
+def _proxy_candidates() -> list[str]:
+    """按优先级返回加速前缀：GsCore 镜像 > 内置主/备。"""
+    prefixes = core_mirror_prefixes()
+    for item in (DEFAULT_PROXY_PRIMARY, DEFAULT_PROXY_FALLBACK):
+        if item not in prefixes:
+            prefixes.append(item)
+    return prefixes
 
 
 async def _run_git(args: list[str], cwd: str | Path | None = None, timeout: float = 120.0) -> tuple[int, str, str]:
@@ -125,18 +122,13 @@ async def _run_git(args: list[str], cwd: str | Path | None = None, timeout: floa
             creationflags=_CREATIONFLAGS,
         )
     except FileNotFoundError:
-        # git 未安装
-        return 127, "", "git command not found"
-    except Exception as e:
-        return 1, "", str(e)
+        return 127, "", "git not found"
 
     try:
         stdout_bytes, stderr_bytes = await asyncio.wait_for(proc.communicate(), timeout=timeout)
     except asyncio.TimeoutError:
-        try:
-            proc.kill()
-        except Exception:
-            pass
+        proc.kill()
+        await proc.wait()
         return 124, "", "git command timed out"
 
     stdout = stdout_bytes.decode("utf-8", errors="replace").strip()
@@ -150,23 +142,11 @@ async def check_git_available() -> bool:
     return rc == 0
 
 
-async def clone(
-    repo_url: str,
-    target_dir: str | Path,
-    proxy_config: dict | None = None,
-) -> tuple[bool, str]:
-    """克隆仓库到目标目录。
-
-    支持自动加速代理：当首次 clone 出现网络错误时，自动通过加速代理重试。
-
-    Args:
-        repo_url: 原始仓库 URL
-        target_dir: 目标目录
-        proxy_config: 代理配置字典，包含 github_proxy_enabled / github_proxy_custom /
-                      github_proxy_primary / github_proxy_fallback
+async def clone(repo_url: str, target_dir: str | Path) -> tuple[bool, str]:
+    """克隆仓库到目标目录；网络错误时按 GsCore 镜像 / 内置加速重试。
 
     Returns:
-        (success, message) — message 中包含代理启用信息（若使用了代理）
+        (success, message) — message 中包含加速启用信息（若使用了加速）
     """
     target = Path(target_dir)
     if target.exists() and any(target.iterdir()):
@@ -174,7 +154,6 @@ async def clone(
 
     target.parent.mkdir(parents=True, exist_ok=True)
 
-    # 第一次尝试：直接克隆（不走代理）
     rc, stdout, stderr = await _run_git(
         ["clone", "--depth", "1", repo_url, str(target)],
         timeout=600.0,
@@ -182,168 +161,83 @@ async def clone(
     if rc == 0:
         return True, f"克隆成功: {repo_url}"
 
-    # 直接克隆失败，检查是否是网络错误 + 代理是否启用
-    proxy_enabled = bool(proxy_config and proxy_config.get("github_proxy_enabled", False))
-
-    # 即使代理默认关闭，网络错误时也自动启用（用户需求：RPC 失败时自动启用加速）
-    if not proxy_enabled and _is_network_error(stderr or stdout):
-        logger.info("[OverstatsDeploy] 检测到网络错误，自动启用 GitHub 加速代理重试")
-        proxy_enabled = True
-
     if rc == 127:
         return False, "未检测到 git 命令，请先安装 git 并确保在 PATH 中可用。"
 
-    if not proxy_enabled or not _is_network_error(stderr or stdout):
-        # 非网络错误，或代理未启用且不是网络错误，直接返回原始错误
-        msg = stderr or stdout or f"git clone 失败，退出码 {rc}"
-        return False, msg
+    if not _is_network_error(stderr or stdout):
+        return False, stderr or stdout or f"git clone 失败，退出码 {rc}"
 
-    # === 网络错误 + 代理启用：通过加速代理重试 ===
-    # 清理可能残留的不完整目录
+    # 网络错误：按 GsCore 镜像 → 内置主/备 依次重试
     import shutil
-    if target.exists():
-        shutil.rmtree(target, ignore_errors=True)
 
-    proxies = _get_proxy_list(proxy_config)
-    if not proxies:
-        proxies = [DEFAULT_PROXY_PRIMARY, DEFAULT_PROXY_FALLBACK]
-
-    proxy_messages: list[str] = []
-    proxy_messages.append("⚠️ 直接克隆失败（网络错误），已自动启用 GitHub 加速代理重试。")
-    proxy_messages.append(f"   原始错误: {(stderr or stdout)[:200]}")
-
-    for i, proxy_base in enumerate(proxies):
-        proxy_url = _apply_proxy(repo_url, proxy_base)
-        proxy_label = proxy_base.rstrip("/")
-        proxy_messages.append(f"   [{i+1}/{len(proxies)}] 尝试代理: {proxy_label}")
-
-        # 清理上次失败残留
+    logger.info("[OverstatsDeploy] 检测到网络错误，改用加速前缀重试")
+    messages = ["⚠️ 直接克隆失败（网络错误），已启用加速重试。", f"   原始错误: {(stderr or stdout)[:200]}"]
+    for i, prefix in enumerate(_proxy_candidates(), start=1):
         if target.exists():
             shutil.rmtree(target, ignore_errors=True)
-
-        rc, stdout, stderr = await _run_git(
-            ["clone", "--depth", "1", proxy_url, str(target)],
-            timeout=600.0,
-        )
+        proxy_url = _apply_proxy(repo_url, prefix)
+        label = prefix.rstrip("/")
+        messages.append(f"   [{i}] 尝试加速: {label}")
+        rc, stdout, stderr = await _run_git(["clone", "--depth", "1", proxy_url, str(target)], timeout=600.0)
         if rc == 0:
-            proxy_messages.append(f"   ✅ 代理克隆成功: {proxy_label}")
-            return True, "\n".join(proxy_messages)
-        else:
-            err = stderr or stdout or f"退出码 {rc}"
-            proxy_messages.append(f"   ❌ 代理 {proxy_label} 失败: {err[:150]}")
+            messages.append(f"   ✅ 加速克隆成功: {label}")
+            return True, "\n".join(messages)
+        messages.append(f"   ❌ 加速 {label} 失败: {(stderr or stdout)[:150]}")
 
-    # 所有代理都失败
-    proxy_messages.append("   所有代理均失败，请检查网络或手动配置代理地址。")
-    return False, "\n".join(proxy_messages)
+    messages.append("   所有加速均失败，请检查网络。")
+    return False, "\n".join(messages)
 
 
-async def pull(repo_dir: str | Path, proxy_config: dict | None = None) -> tuple[bool, str]:
-    """拉取远程仓库最新更新。
-
-    支持自动加速代理：网络错误时自动重试。
-
-    Args:
-        repo_dir: 仓库目录
-        proxy_config: 代理配置字典
-
-    Returns:
-        (success, message)
-    """
-    rc, stdout, stderr = await _run_git(
-        ["pull", "--ff-only"],
-        cwd=repo_dir,
-        timeout=300.0,
-    )
+async def pull(repo_dir: str | Path) -> tuple[bool, str]:
+    """拉取远程仓库最新更新；网络错误时按 GsCore 镜像 / 内置加速重试。"""
+    rc, stdout, stderr = await _run_git(["pull", "--ff-only"], cwd=repo_dir, timeout=300.0)
     if rc == 0:
         return True, stdout or "已是最新"
 
-    # 网络错误检测 + 代理重试
-    proxy_enabled = bool(proxy_config and proxy_config.get("github_proxy_enabled", False))
-    if not proxy_enabled and _is_network_error(stderr or stdout):
-        proxy_enabled = True
-
     if rc == 127:
         return False, "未检测到 git 命令。"
+    if not _is_network_error(stderr or stdout):
+        return False, stderr or stdout or f"git pull 失败，退出码 {rc}"
 
-    if not proxy_enabled or not _is_network_error(stderr or stdout):
-        msg = stderr or stdout or f"git pull 失败，退出码 {rc}"
-        return False, msg
-
-    # 通过代理重试：临时修改 remote URL
     remote_url = await get_remote_url(repo_dir)
     if not remote_url or "github.com" not in remote_url:
         return False, stderr or stdout or f"git pull 失败，退出码 {rc}"
 
-    proxies = _get_proxy_list(proxy_config)
-    if not proxies:
-        proxies = [DEFAULT_PROXY_PRIMARY, DEFAULT_PROXY_FALLBACK]
-
-    proxy_messages: list[str] = ["⚠️ 直接拉取失败（网络错误），已自动启用 GitHub 加速代理重试。"]
-
-    for i, proxy_base in enumerate(proxies):
-        proxy_url = _apply_proxy(remote_url, proxy_base)
-        proxy_label = proxy_base.rstrip("/")
-
-        # 临时设置代理 remote
+    messages = ["⚠️ 直接拉取失败（网络错误），已启用加速重试。"]
+    for prefix in _proxy_candidates():
+        proxy_url = _apply_proxy(remote_url, prefix)
+        label = prefix.rstrip("/")
         await _run_git(["remote", "set-url", "origin", proxy_url], cwd=repo_dir, timeout=15.0)
-
-        rc, stdout, stderr = await _run_git(
-            ["pull", "--ff-only"],
-            cwd=repo_dir,
-            timeout=300.0,
-        )
-
-        # 恢复原始 remote URL
+        rc, stdout, stderr = await _run_git(["pull", "--ff-only"], cwd=repo_dir, timeout=300.0)
         await _run_git(["remote", "set-url", "origin", remote_url], cwd=repo_dir, timeout=15.0)
-
         if rc == 0:
-            proxy_messages.append(f"   ✅ 代理拉取成功: {proxy_label}")
-            return True, "\n".join(proxy_messages) + f"\n{stdout or '已是最新'}"
-        else:
-            err = stderr or stdout or f"退出码 {rc}"
-            proxy_messages.append(f"   ❌ 代理 {proxy_label} 失败: {err[:150]}")
+            messages.append(f"   ✅ 加速拉取成功: {label}")
+            return True, "\n".join(messages) + f"\n{stdout or '已是最新'}"
+        messages.append(f"   ❌ 加速 {label} 失败: {(stderr or stdout)[:150]}")
 
-    return False, "\n".join(proxy_messages)
+    return False, "\n".join(messages)
 
 
 async def fetch_and_reset(
     repo_dir: str | Path,
     remote: str = "origin",
     branch: str = "main",
-    proxy_config: dict | None = None,
 ) -> tuple[bool, str]:
-    """强制拉取并重置到远程分支（用于更新流程，丢弃本地提交但保留未跟踪文件）。
-
-    Args:
-        repo_dir: 仓库目录
-        remote: 远程名
-        branch: 分支名
-        proxy_config: 代理配置字典
-
-    Returns:
-        (success, message)
-    """
+    """强制拉取并重置到远程分支（用于更新流程，丢弃本地提交但保留未跟踪文件）。"""
     rc, _, stderr = await _run_git(["fetch", remote, branch], cwd=repo_dir, timeout=300.0)
+    if rc != 0 and _is_network_error(stderr):
+        remote_url = await get_remote_url(repo_dir)
+        if remote_url and "github.com" in remote_url:
+            for prefix in _proxy_candidates():
+                proxy_url = _apply_proxy(remote_url, prefix)
+                await _run_git(["remote", "set-url", "origin", proxy_url], cwd=repo_dir, timeout=15.0)
+                rc, _, stderr = await _run_git(["fetch", remote, branch], cwd=repo_dir, timeout=300.0)
+                await _run_git(["remote", "set-url", "origin", remote_url], cwd=repo_dir, timeout=15.0)
+                if rc == 0:
+                    break
+
     if rc != 0:
-        # 网络错误时尝试代理
-        proxy_enabled = bool(proxy_config and proxy_config.get("github_proxy_enabled", False))
-        if not proxy_enabled and _is_network_error(stderr):
-            proxy_enabled = True
-
-        if proxy_enabled and _is_network_error(stderr):
-            remote_url = await get_remote_url(repo_dir)
-            if remote_url and "github.com" in remote_url:
-                proxies = _get_proxy_list(proxy_config) or [DEFAULT_PROXY_PRIMARY, DEFAULT_PROXY_FALLBACK]
-                for proxy_base in proxies:
-                    proxy_url = _apply_proxy(remote_url, proxy_base)
-                    await _run_git(["remote", "set-url", "origin", proxy_url], cwd=repo_dir, timeout=15.0)
-                    rc, _, stderr = await _run_git(["fetch", remote, branch], cwd=repo_dir, timeout=300.0)
-                    await _run_git(["remote", "set-url", "origin", remote_url], cwd=repo_dir, timeout=15.0)
-                    if rc == 0:
-                        break
-
-        if rc != 0:
-            return False, stderr or "git fetch 失败"
+        return False, stderr or "git fetch 失败"
 
     rc, stdout, stderr = await _run_git(["reset", "--hard", f"{remote}/{branch}"], cwd=repo_dir, timeout=60.0)
     if rc != 0:

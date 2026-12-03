@@ -37,6 +37,17 @@ async def ow_deploy(bot: Bot, ev: Event):
     await send_text(bot, ev, f"{icon} {result.message}")
 
 
+def _dashen_state() -> str:
+    """区分三种状态，避免用户看到「已配置」却查不出数据。"""
+    if cfg.has_dashen_accounts():
+        return "已配置（role_id + token 齐全）"
+    if cfg.has_dashen_role_id():
+        role = cfg.get_dashen_accounts(require_token=False)
+        rid = role[0]["role_id"] if role else "?"
+        return f"已识别 role_id {rid}，但缺 token（查战绩前需要补上）"
+    return "未配置（查战绩前需要补上）"
+
+
 @sv_ow_admin.on_fullmatch("后端状态", block=True)
 async def ow_status(bot: Bot, ev: Event):
     manager = _manager_or_error()
@@ -52,7 +63,7 @@ async def ow_status(bot: Bot, ev: Event):
         f"• 进程：{'运行中' if status.process_alive else '未运行'}"
         + (f"（pid {status.process_pid}）" if status.process_pid else ""),
         f"• 版本：{status.git_commit}",
-        f"• 大神账号：{'已配置' if cfg.has_dashen_accounts() else '未配置（查战绩前需要补上）'}",
+        "• 大神账号：" + _dashen_state(),
     ]
     if status.last_error:
         lines.append(f"• 最近错误：{status.last_error}")

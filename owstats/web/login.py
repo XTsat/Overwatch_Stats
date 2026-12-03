@@ -1,17 +1,21 @@
-"""网页一键登录：在浏览器里跑完大神取 token 的流程，结果直接写回插件配置。
+"""网页登录：在不依赖无头浏览器的前提下，拿到大神 role_id 与 token。
 
-背景：大神取 token 必须用「页面自己的签名模块」（``window.sig.default().gen_sign``），
-纯后端拿不到签名，所以这件事只能发生在打开了 ds.163.com 的浏览器里。
+**为什么旧版会报 `Cannot read properties of undefined (reading 'default')`**：
+旧页面直接在本页里调 ``window.sig.default()``。``window.sig`` 是大神站点自己的
+WASM 签名模块，只在 ``ds.163.com`` 的页面上下文里存在；我们的登录页跑在
+GsCore 的域名下，既没有这个模块，跨域 fetch 也带不上 ds.163.com 的 cookie，
+所以必然失败。这不是「没登录」的问题，是执行位置错了。
 
-做法（参考 NTEUID / MinecraftQueqiao 的登录页思路）：
-1. 群里发「ow登录」→ 插件生成一次性 token，回一个只对该 token 有效的网页链接；
-2. 用户在浏览器打开链接（需已登录 ds.163.com），页面引导取 role_id、调用同源接口取 token；
-3. 页面把 role_id / token POST 回来，插件写入「大神账号」配置，链接随即作废。
+现在的做法（三种方式，指令里都会提示）：
 
-安全边界：
-- token 一次性、限时（10 分钟）、绑定发起人的 user_id；
-- 写回配置前不打印 token；
-- 页面不落任何第三方脚本，全部同源内联。
+1. **扫码**（推荐，``ow扫码``）：无头浏览器里完成，扫完自动识别 role_id 并取 token；
+2. **网页登录**（``ow登录``）：给出一个链接，页面里展示「复制这段脚本 → 在
+   ds.163.com 控制台粘贴」的完整步骤，脚本在大神自己的页面里跑，签名与 cookie
+   都合法，结果 POST 回插件；
+3. **手动填**：配置页「大神账号」直接填 role_id + token。
+
+链接地址可通过配置 ``login_url`` 自定义（仿 XutheringWavesUID 的 WavesLoginUrl），
+留空则用 Core 的 HOST/PORT 并探测公网 IP。
 """
 
 from __future__ import annotations
@@ -30,8 +34,14 @@ from gsuid_core.web_app import app
 from .. import config as cfg
 
 # 登录会话：token → 会话。进程内内存即可，重启后链接失效属于预期。
-_LOGIN_TTL = 600.0
 _sessions: dict[str, "LoginSession"] = {}
+
+
+def _ttl() -> float:
+    try:
+        return float(int(cfg.get_config("login_ttl_seconds") or 600))
+    except (TypeError, ValueError):
+        return 600.0
 
 
 @dataclass
@@ -43,7 +53,7 @@ class LoginSession:
 
     @property
     def expired(self) -> bool:
-        return time.time() - self.created_at > _LOGIN_TTL
+        return time.time() - self.created_at > _ttl()
 
 
 def _purge() -> None:
@@ -67,134 +77,333 @@ def _session_or_none(token: str) -> LoginSession | None:
     return session
 
 
+# 在 ds.163.com 控制台里跑的脚本：自动识别 role_id → 签名取 token → 打印结果。
+#
+# 为什么不直接从控制台 POST 回插件：
+# 1. 控制台在 https://ds.163.com，插件多半是 http://内网IP:端口，HTTPS→HTTP 是
+#    混合内容，浏览器直接拦，跟 CORS 无关；
+# 2. 就算同协议，跨域预检也过不了（GsCore 默认不放行任意 Origin）。
+# 所以脚本只负责「把结果算出来」，回填交给插件自己的页面（同源 POST，无跨域）。
+# 用 %%AUTH%% 这类占位而不是 str.format 的 {}，因为脚本体里大量花括号。
+_CONSOLE_SCRIPT = """(async () => {
+  const log = (...a) => console.log("[OW]", ...a);
+  const say = (t) => {
+    // 控制台里醒目一点；不依赖页面上有没有特定元素
+    console.log("%c[守望先锋] " + t, "color:#f99e1a;font-weight:bold");
+  };
+
+  // ── 1) 自动识别 role_id：多接口 × 多字段 × 多结构，逐个试 ──
+  // 这些接口都要求登录态，且只对 *.ds.163.com 放行 CORS，所以必须在本页跑。
+  // 不同账号/版本返回的结构不一样，所以不赌单一字段，统一做深度遍历找 role_id。
+  const CANDIDATES = [
+    {name: "充值中心-accounts", url: "https://payms.ds.163.com/v1/plutusuinfo/blizzard/accounts?game_code=bn"},
+    {name: "充值中心-role_list", url: "https://pay-api.ds.163.com/api/self-charge/role_list?game_code=bn"},
+    {name: "大神-绑定角色", url: "https://inf.ds.163.com/v1/web/role-web/list/getRoleBindingListByAppKey?appKey=bn"},
+  ];
+
+  // 深度遍历：找到第一个「像 role_id」的字段
+  const ID_KEYS = ["role_id", "roleId", "bind_role_id", "appRoleId", "account", "roleid"];
+  const pickId = (node, depth) => {
+    if (!node || depth > 6) return "";
+    if (Array.isArray(node)) {
+      for (const it of node) {
+        const got = pickId(it, depth + 1);
+        if (got) return got;
+      }
+      return "";
+    }
+    if (typeof node !== "object") return "";
+    for (const key of ID_KEYS) {
+      const v = node[key];
+      if (v !== undefined && v !== null && /^\\d{4,}$/.test(String(v).trim())) {
+        return String(v).trim();
+      }
+    }
+    for (const v of Object.values(node)) {
+      const got = pickId(v, depth + 1);
+      if (got) return got;
+    }
+    return "";
+  };
+
+  let roleId = "";
+  let source = "";
+  const tried = [];
+  for (const c of CANDIDATES) {
+    try {
+      const r = await fetch(c.url, {credentials: "include"});
+      const text = await r.text();
+      let j = null;
+      try { j = JSON.parse(text); } catch (e) { tried.push(c.name + ":非JSON"); continue; }
+      if (j && (j.code === 410 || j.code === 403)) {
+        tried.push(c.name + ":未登录");
+        continue;
+      }
+      const got = pickId(j, 0);
+      if (got) { roleId = got; source = c.name; break; }
+      tried.push(c.name + ":无角色");
+    } catch (e) {
+      tried.push(c.name + ":请求失败");
+    }
+  }
+
+  // 2) 本地缓存兜底：充值中心把选中角色写进 localStorage
+  if (!roleId) {
+    try {
+      const keys = Object.keys(localStorage).filter(
+        (k) => /_bn_role_list$/.test(k) || /-bn-role$/.test(k) || /bn.*role/i.test(k)
+      );
+      for (const key of keys) {
+        let v = null;
+        try { v = JSON.parse(localStorage.getItem(key)); } catch (e) { continue; }
+        const got = pickId(v, 0);
+        if (got) { roleId = got; source = "本地缓存 " + key; break; }
+      }
+    } catch (e) { log("缓存识别失败", e); }
+  }
+
+  // 3) 页面 DOM 兜底：有些页面把 role_id 写在链接里
+  if (!roleId) {
+    try {
+      const m = (location.href + " " + document.documentElement.innerHTML).match(
+        /[?&](?:role_id|roleId|actRoleId)=(\\d{4,})/
+      );
+      if (m) { roleId = m[1]; source = "页面链接"; }
+    } catch (e) { /* 忽略 */ }
+  }
+
+  if (!roleId) {
+    log("已尝试：", tried.join(" / ") || "无");
+    roleId = (prompt(
+      "没能自动识别 role_id。\n" +
+      "已尝试：" + (tried.join(" / ") || "无") + "\n" +
+      "请确认已登录大神且已绑定战网；\n也可在充值中心 F12 → Network 搜 role_id 手动填入："
+    ) || "").trim();
+    source = "手动输入";
+  }
+  if (!/^\\d+$/.test(roleId)) { say("❌ role_id 无效：" + roleId); return; }
+  say("已识别 role_id=" + roleId + "（来源：" + source + "），正在换取 token…");
+
+  // 2) 用页面自己的 sig 模块签名取 token
+  let token = "";
+  try {
+    const body = JSON.stringify({
+      appKey: "bn", roleId: String(roleId), server: "1", source: 1, type: "yearly",
+    });
+    const mod = await window.sig.default();
+    const s = JSON.parse(mod.gen_sign(body));
+    const ck = (n) => (document.cookie.split("; ").find(c => c.startsWith(n + "=")) || "")
+      .split("=").slice(1).join("=");
+    const r = await fetch("https://inf.ds.163.com/v1/web/game/report/getReportToken", {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/json;charset=UTF-8",
+        "GL-ClientType": "61",
+        "GL-DeviceId": localStorage.getItem("ns-client-id")
+          || localStorage.getItem("ds-website-uuid") || "",
+        "GL-Uid": ck("GOD_UUID"),
+        "GL-X-XSRF-TOKEN": ck("GL-XSRF-TOKEN"),
+        "GL-CheckSum": s.sign,
+        "GL-Nonce": String(s.timestamp),
+      },
+      body,
+    });
+    const j = await r.json();
+    token = (j.result || {}).token || "";
+    if (!token) log("取 token 失败", j);
+  } catch (e) {
+    say("❌ 换取 token 出错：" + e + "（确认已登录大神）");
+    return;
+  }
+  if (!token) { say("❌ 没有拿到 token，请确认已登录大神且 role_id 正确"); return; }
+
+  // 3) 把结果交给你带回插件页面
+  const payload = JSON.stringify({ role_id: Number(roleId), token: token });
+  let copied = false;
+  try {
+    await navigator.clipboard.writeText(payload);
+    copied = true;
+  } catch (e) { log("剪贴板不可用，用下面的文本", e); }
+
+  say(copied ? "✅ 结果已复制到剪贴板，回到插件页面粘贴即可" : "✅ 结果如下，复制整段带回插件页面");
+  console.log("%c" + payload, "user-select:all;background:#222;color:#0f0;padding:6px;");
+  console.log("提示：若控制台太长，展开后右键「Copy string contents」也可复制。");
+})();"""
+
 _LOGIN_HTML = """<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>守望先锋数据 · 一键获取大神凭据</title>
+<title>守望先锋数据 · 获取大神凭据</title>
 <style>
-  :root { color-scheme: light dark; --fg:#1b1b1f; --muted:#6b6b76; --bg:#f6f7fb; --card:#fff; --accent:#f99e1a; --ok:#1a7f37; --err:#c62828; }
+  :root { color-scheme: light dark; --fg:#1b1b1f; --muted:#6b6b76; --bg:#f6f7fb; --card:#fff;
+          --accent:#f99e1a; --ok:#1a7f37; --err:#c62828; --line:rgba(128,128,128,.3); }
   @media (prefers-color-scheme: dark) { :root { --fg:#e8e8ee; --muted:#9a9aa6; --bg:#14151a; --card:#1d1f26; } }
   * { box-sizing: border-box; }
   body { margin:0; padding:24px 16px 64px; background:var(--bg); color:var(--fg);
-         font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
-  .wrap { max-width: 680px; margin: 0 auto; }
-  h1 { font-size: 22px; margin: 0 0 4px; }
-  .sub { color: var(--muted); font-size: 13px; margin-bottom: 20px; }
-  .card { background: var(--card); border-radius: 12px; padding: 18px 20px; margin-bottom: 14px;
+         font:15px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
+  .wrap { max-width: 760px; margin: 0 auto; }
+  h1 { font-size: 21px; margin: 0 0 6px; }
+  .sub { color: var(--muted); font-size: 13px; }
+  .card { background: var(--card); border-radius: 12px; padding: 18px 20px; margin: 14px 0;
           box-shadow: 0 1px 3px rgba(0,0,0,.08); }
-  .step { display:flex; gap:10px; align-items:flex-start; }
+  .step { display:flex; gap:12px; }
   .num { flex:0 0 24px; height:24px; border-radius:50%; background:var(--accent); color:#20140a;
-         font-weight:700; font-size:13px; display:grid; place-items:center; }
-  label { display:block; font-size:13px; color:var(--muted); margin:12px 0 6px; }
-  input { width:100%; padding:10px 12px; font-size:15px; border-radius:8px;
-          border:1px solid rgba(128,128,128,.35); background:transparent; color:inherit; }
-  button { margin-top:14px; padding:10px 18px; font-size:15px; font-weight:600; border:0;
-           border-radius:8px; background:var(--accent); color:#20140a; cursor:pointer; }
+         font-weight:700; font-size:13px; display:grid; place-items:center; margin-top:2px; }
+  button { padding:9px 16px; font-size:14px; font-weight:600; border:0; border-radius:8px;
+           background:var(--accent); color:#20140a; cursor:pointer; }
+  button.ghost { background:transparent; border:1px solid var(--line); color:var(--fg); }
   button:disabled { opacity:.5; cursor:default; }
-  .out { margin-top:14px; font-size:13px; white-space:pre-wrap; word-break:break-all; }
-  .ok { color: var(--ok); } .err { color: var(--err); }
+  pre { background: rgba(128,128,128,.14); border-radius:8px; padding:12px; overflow:auto;
+        max-height:260px; font-size:12px; line-height:1.5; white-space:pre-wrap; word-break:break-all; }
+  textarea { width:100%; min-height:84px; padding:10px 12px; font-size:13px; border-radius:8px;
+             border:1px solid var(--line); background:transparent; color:inherit;
+             font-family:ui-monospace,Menlo,Consolas,monospace; }
   code { background: rgba(128,128,128,.18); padding:1px 5px; border-radius:4px; font-size:13px; }
-  a { color: var(--accent); }
+  .out { margin-top:12px; font-size:13px; white-space:pre-wrap; word-break:break-all; }
+  .ok { color: var(--ok); } .err { color: var(--err); }
+  .tip { border-left:3px solid var(--accent); padding-left:12px; color:var(--muted); font-size:13px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:10px; }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <h1>守望先锋数据 · 一键获取大神凭据</h1>
-  <div class="sub">在同一个浏览器里跑完流程，role_id 与 token 会自动写回机器人配置。链接 10 分钟内有效、只能提交一次。</div>
+  <h1>守望先锋数据 · 获取大神凭据</h1>
+  <div class="sub">链接限时、只能提交一次。推荐直接用扫码，本页是备选。</div>
 
-  <div class="card step">
-    <div class="num">1</div>
-    <div>
-      <strong>先登录大神</strong>
-      <div class="sub" style="margin:4px 0 0">没登录的话下一步取不到 token。</div>
-      <button onclick="window.open('https://ds.163.com/','_blank')">打开 ds.163.com 登录</button>
-    </div>
+  <div class="card">
+    <strong>方式一 · 扫码（推荐，不用打开本页）</strong>
+    <div class="sub" style="margin-top:6px">回群里发 <code>ow扫码</code>，用大神 App 扫一下，
+      插件会自动识别 role_id 并写回配置。</div>
   </div>
 
   <div class="card step">
     <div class="num">2</div>
     <div style="flex:1">
-      <strong>填 role_id 并获取 token</strong>
-      <label for="roleId">role_id（数字）</label>
-      <input id="roleId" inputmode="numeric" placeholder="例如 100000001" autocomplete="off">
-      <div class="sub" style="margin-top:8px">取法：充值中心 → 守望先锋 → F12 → Network → 搜 <code>role_id</code>。</div>
-      <button id="go" onclick="run()">获取并提交</button>
+      <strong>方式二 · 在大神页面跑脚本，把结果粘回这里</strong>
+      <div class="sub" style="margin:6px 0 10px">
+        签名模块只存在于大神站点，所以脚本必须在大神页面里跑；跑完它会把结果复制到剪贴板。
+      </div>
+      <div class="tip">
+        1. 新标签页打开 <a href="https://ds.163.com/" target="_blank" rel="noreferrer">ds.163.com</a> 并确认已登录<br>
+        2. 按 <code>F12</code> → <code>Console</code>（控制台）<br>
+        3. 复制下面全部代码，粘贴进控制台回车<br>
+        4. 等它提示「✅ 结果已复制」，回到本页粘贴到下面的框里
+      </div>
+      <pre id="script">__SCRIPT__</pre>
+      <div class="row">
+        <button id="copy">复制脚本</button>
+        <span id="copy-tip" class="sub"></span>
+      </div>
+
+      <label class="sub" style="display:block;margin-top:16px">把脚本输出的结果粘贴到这里：</label>
+      <textarea id="payload" placeholder='形如 {"role_id":100000001,"token":"..."}'></textarea>
+      <div class="row">
+        <button id="submit">提交凭据</button>
+        <button class="ghost" id="paste">从剪贴板读取</button>
+      </div>
       <div id="out" class="out"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <strong>方式三 · 手动填</strong>
+    <div class="sub" style="margin-top:6px">
+      网页控制台 → 插件配置 → OverwatchStats → 「大神账号」直接填 role_id 与 token。
+      role_id 取法：充值中心 → 守望先锋 → <code>F12</code> → <code>Network</code> → 搜 <code>&amp;role_id</code>。
     </div>
   </div>
 </div>
 
 <script>
 const AUTH = __AUTH__;
-
-function show(text, cls) {
+const out = (t, cls) => {
   const el = document.getElementById('out');
-  el.textContent = text;
+  el.textContent = t;
   el.className = 'out ' + (cls || '');
+};
+
+// 非 HTTPS / 非 localhost 时 navigator.clipboard 是 undefined，必须手动兜底选中
+function selectNode(node) {
+  const range = document.createRange();
+  range.selectNodeContents(node);
+  const sel = getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
 }
 
-function getCookie(name) {
-  return (document.cookie.split('; ').find(r => r.startsWith(name + '=')) || '').split('=').slice(1).join('=');
+async function copyText(text, tipEl) {
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (e) { /* 落到下面的兜底 */ }
+  }
+  return false;
 }
 
-async function run() {
-  const btn = document.getElementById('go');
-  const roleId = (document.getElementById('roleId').value || '').trim();
-  if (!/^\\d+$/.test(roleId)) { show('role_id 必须是纯数字', 'err'); return; }
-  btn.disabled = true;
-  show('正在请求大神签名…');
+document.getElementById('copy').addEventListener('click', async () => {
+  const pre = document.getElementById('script');
+  const tip = document.getElementById('copy-tip');
+  if (await copyText(pre.textContent, tip)) {
+    tip.textContent = '已复制，去 ds.163.com 控制台粘贴。';
+    return;
+  }
+  selectNode(pre);
+  tip.textContent = '当前地址不是 HTTPS，浏览器禁止脚本自动复制；已帮你选中，按 Ctrl+C 复制。';
+});
+
+document.getElementById('paste').addEventListener('click', async () => {
+  const box = document.getElementById('payload');
   try {
-    const body = JSON.stringify({ appKey: 'bn', roleId, server: '1', source: 1, type: 'yearly' });
-    const sigMod = await window.sig.default();
-    const signObj = JSON.parse(sigMod.gen_sign(body));
-    const deviceId = localStorage.getItem('ns-client-id') || localStorage.getItem('ds-website-uuid') || '';
-    const resp = await fetch('https://inf.ds.163.com/v1/web/game/report/getReportToken', {
-      method: 'POST',
-      credentials: 'include',
-      headers: {
-        'Content-Type': 'application/json;charset=UTF-8',
-        'GL-ClientType': '61',
-        'GL-DeviceId': deviceId,
-        'GL-Uid': getCookie('GOD_UUID'),
-        'GL-X-XSRF-TOKEN': getCookie('GL-XSRF-TOKEN'),
-        'GL-CheckSum': signObj.sign,
-        'GL-Nonce': String(signObj.timestamp),
-      },
-      body,
-    });
-    const text = await resp.text();
-    let data = null;
-    try { data = JSON.parse(text); } catch (e) {}
-    const token = data && data.result && data.result.token;
-    if (!token) {
-      show('没有拿到 token（HTTP ' + resp.status + '）。请确认已登录大神、role_id 正确。\\n原始返回：' + text.slice(0, 300), 'err');
-      btn.disabled = false;
-      return;
-    }
-    show('拿到 token，正在写回机器人配置…');
-    const save = await fetch('/api/overwatchstats/login/submit', {
+    if (!navigator.clipboard || !window.isSecureContext) throw new Error('insecure');
+    box.value = await navigator.clipboard.readText();
+    out('已从剪贴板读取，点「提交凭据」。');
+  } catch (e) {
+    box.focus();
+    out('浏览器不允许读剪贴板（非 HTTPS），请手动 Ctrl+V 粘贴到框里。', 'err');
+  }
+});
+
+document.getElementById('submit').addEventListener('click', async () => {
+  const raw = document.getElementById('payload').value.trim();
+  if (!raw) { out('请先粘贴脚本输出的结果。', 'err'); return; }
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch (e) {
+    out('粘贴的内容不是合法 JSON，请确认整段复制了（形如 {"role_id":...,"token":"..."}）。', 'err');
+    return;
+  }
+  const roleId = Number(data.role_id || data.roleId || 0);
+  const token = String(data.token || '').trim();
+  if (!roleId || !token) { out('role_id 或 token 为空，请检查粘贴内容。', 'err'); return; }
+  out('正在提交…');
+  try {
+    // 同源请求：不跨域、不受混合内容限制
+    const resp = await fetch('/api/overwatchstats/login/submit', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ auth: AUTH, role_id: Number(roleId), token: token }),
+      body: JSON.stringify({ auth: AUTH, role_id: roleId, token }),
     });
-    const result = await save.json();
-    if (result.ok) {
-      show('✅ 已保存：role_id ' + result.role_id + '\\n可以关掉这个页面，回群里直接查战绩了。', 'ok');
-    } else {
-      show('❌ 写回失败：' + (result.message || '未知错误'), 'err');
-      btn.disabled = false;
-    }
+    const rj = await resp.json();
+    if (rj.ok) out('✅ 已保存 role_id=' + rj.role_id + '，可以关掉这个页面回群里查战绩了。', 'ok');
+    else out('❌ 提交失败：' + (rj.message || '未知错误'), 'err');
   } catch (e) {
-    show('出错了：' + e + '\\n常见原因：没登录大神，或浏览器拦截了跨站请求。', 'err');
-    btn.disabled = false;
+    out('❌ 提交失败：' + e, 'err');
   }
-}
+});
 </script>
 </body>
 </html>
 """
+
+
+def build_login_url(base: str, token: str) -> str:
+    """拼登录链接（统一在这里拼，避免各处各写一份）。"""
+    return f"{base.rstrip('/')}/overwatchstats/login/{token}"
 
 
 @app.get("/overwatchstats/login/{auth_token}")
@@ -205,7 +414,29 @@ async def ow_login_page(auth_token: str) -> HTMLResponse:
             "<h3>链接已失效</h3><p>请在群里重新发送「ow登录」获取新链接。</p>",
             status_code=410,
         )
-    return HTMLResponse(_LOGIN_HTML.replace("__AUTH__", json.dumps(auth_token)))
+    script = _CONSOLE_SCRIPT
+    html = (
+        _LOGIN_HTML.replace("__AUTH__", json.dumps(auth_token))
+        .replace("__SCRIPT__", script.replace("&", "&amp;").replace("<", "&lt;"))
+    )
+    return HTMLResponse(html)
+
+
+@app.get("/api/overwatchstats/login/status")
+async def ow_login_status(auth: str = "") -> JSONResponse:
+    """给登录页的「检查结果」按钮用：凭据是否已经写回。
+
+    三种状态要分清：会话还在（等待中）、已提交（成功）、查无此会话（过期或从未存在）。
+    不能只看 ``_session_or_none``——它对「已完成」和「已过期」都返回 None。
+    """
+    session = _sessions.get(auth)
+    if session is None:
+        return JSONResponse({"ok": False, "message": "链接不存在或已过期"})
+    if session.done:
+        return JSONResponse({"ok": True, "message": session.message})
+    if session.expired:
+        return JSONResponse({"ok": False, "message": "链接已过期，请重新发送 ow登录"})
+    return JSONResponse({"ok": False, "message": "等待中"})
 
 
 @app.post("/api/overwatchstats/login/submit")
@@ -227,26 +458,18 @@ async def ow_login_submit(request: Request) -> JSONResponse:
     if role_id <= 0 or not token:
         return JSONResponse({"ok": False, "message": "role_id 与 token 都不能为空"}, status_code=400)
 
-    accounts = [dict(item) for item in (cfg.get_config("dashen_accounts") or []) if isinstance(item, dict)]
-    replaced = False
-    for item in accounts:
-        try:
-            if int(item.get("role_id") or 0) == role_id:
-                item["token"] = token
-                replaced = True
-                break
-        except (TypeError, ValueError):
-            continue
-    if not replaced:
-        accounts.append({"role_id": role_id, "token": token, "note": "网页一键登录"})
-    cfg.CONFIG.set_config("dashen_accounts", accounts)
+    try:
+        added = cfg.save_dashen_account(role_id, token, note="网页登录")
+    except Exception as exc:  # noqa: BLE001 - 写配置失败要明确回给页面
+        logger.error(f"[OverwatchStats] 网页登录写配置失败: {exc}")
+        return JSONResponse({"ok": False, "message": f"写配置失败: {exc}"}, status_code=500)
     session.done = True
     session.message = f"role_id {role_id}"
     # 不记录 token 本身
-    logger.info(f"[OverwatchStats] 网页一键登录成功：user={session.user_id} role_id={role_id} 新增={not replaced}")
-    return JSONResponse({"ok": True, "role_id": role_id, "replaced": replaced})
+    logger.info(f"[OverwatchStats] 网页登录成功：user={session.user_id} role_id={role_id} 新增={added}")
+    return JSONResponse({"ok": True, "role_id": role_id, "added": added})
 
 
 def register_login_routes() -> None:
     """路由在模块 import 时已通过 ``@app`` 装饰器注册，这里只做日志。"""
-    logger.info("[OverwatchStats] 网页一键登录路由已就绪：/overwatchstats/login/{token}")
+    logger.info("[OverwatchStats] 网页登录路由已就绪：/overwatchstats/login/{token}")

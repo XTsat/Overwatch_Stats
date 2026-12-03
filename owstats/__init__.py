@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from gsuid_core.logger import logger
-from gsuid_core.server import on_core_start, on_core_start_before
+from gsuid_core.server import on_core_start
 from gsuid_core.sv import Plugins
 
 from .version import OverwatchStatsVersion
@@ -21,20 +21,9 @@ Plugins(
 )
 
 
-@on_core_start_before(priority=5)
-async def _register_config_buttons() -> None:
-    """挂上配置页的「一键安装 / 检查状态」按钮回调。
-
-    必须在 WS 起来之前注册，网页打开时按钮才有对应 endpoint。
-    """
-    from .web.buttons import register_buttons
-
-    register_buttons()
-
-
 @on_core_start(priority=10)
 async def _startup() -> None:
-    """启动后：建表、初始化部署管理器、按开关自动准备后端。"""
+    """启动后：建表、初始化部署管理器、按配置准备后端。"""
     from .binding import OverwatchBind  # noqa: F401 - import 即把表登记进 metadata
     from .runtime import init_manager
 
@@ -42,15 +31,15 @@ async def _startup() -> None:
     logger.info(f"[OverwatchStats] v{OverwatchStatsVersion} 已加载")
     if manager is None:
         return
-    if str(manager.mode) != "auto":
-        logger.info("[OverwatchStats] 当前是「连接已有后端」模式，不自动安装")
+    if not manager.is_auto_mode:
+        logger.info("[OverwatchStats] 已填写「后端地址」，使用外部后端，不自动安装")
         return
     await manager.maybe_auto_start()
 
 
 @on_core_start(priority=20)
 async def _register_login_routes() -> None:
-    """注册网页一键登录路由（获取大神 role_id / token）与全局帮助入口。"""
+    """注册网页登录路由（获取大神 role_id / token）与全局帮助入口。"""
     from .help import register_ow_help
     from .web.login import register_login_routes
 

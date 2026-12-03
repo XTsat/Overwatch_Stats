@@ -76,15 +76,12 @@ DASHEN_HISTORY_START_SEASON = {dashen_history_start_season}
 OW_HERO_LEADERBOARD_CN_SEASON = {ow_hero_leaderboard_cn_season}
 
 # ======================= Match Analysis ====================== #
+# 凭据来自 GsCore 已配置的模型（openai 兼容那一套），插件不再单独存一份。
 ANALYSIS_BASE_URL = {analysis_base_url!r}
 ANALYSIS_API_KEY = {analysis_api_key!r}
 ANALYSIS_PROXY = {analysis_proxy!r}
 
 ANALYSIS_OPENAI_MODEL = {analysis_model!r}
-
-# Optional external patch-note fetch proxy.
-PATCH_NOTES_USE_INTERNATIONAL_PROXY = {patch_notes_use_proxy}
-PATCH_NOTES_INTERNATIONAL_PROXY = {patch_notes_proxy!r}
 
 ANALYSIS_PERSONA_PROMPT = {persona_prompt!r}
 '''
@@ -283,7 +280,13 @@ def _collect_accounts(config: dict) -> list[dict]:
     批量文本重复时以它为准（通常是后来批量补的）；任一步解析不出有效条目
     都不报错，继续用另一来源兜底。
     """
-    webui_accounts = [acc for acc in (config.get("dashen_accounts", []) or []) if isinstance(acc, dict)]
+    # 可重复组读回来是 {字段名: GsConfig 对象}，这里先抹平成纯值再参与合并，
+    # 否则 int(acc.get("role_id")) 会拿到对象、账号被静默丢弃。
+    webui_accounts = [
+        {k: getattr(v, "data", v) for k, v in acc.items()}
+        for acc in (config.get("dashen_accounts", []) or [])
+        if isinstance(acc, dict)
+    ]
 
     bulk_text = str(config.get("dashen_accounts_bulk", "") or "")
     if bulk_text.strip():
@@ -436,14 +439,17 @@ def generate_config(config: dict) -> str:
     accounts = _collect_accounts(config)
     dts = int(config.get("dashen_dts", 2026) or 2026)
     server = int(config.get("dashen_server", 1) or 1)
-    dashen_proxy = str(config.get("dashen_international_proxy", "") or "")
+    # 大神接口代理：插件内可覆盖，留空则跟随 GsCore / 环境变量
+    from ..net import resolve_proxy
+
+    dashen_proxy = resolve_proxy(str(config.get("dashen_international_proxy", "") or ""))
     ow_esports_api_key = str(config.get("ow_esports_api_key", "") or "")
     analysis_base_url = str(config.get("analysis_base_url", "") or "")
     analysis_api_key = str(config.get("analysis_api_key", "") or "")
     analysis_model = str(config.get("analysis_model", "") or "")
     persona_prompt = str(config.get("analysis_persona_prompt", "") or "")
 
-    # 新增可调配置项（从 AstrBot 配置读取，回退到原项目默认值）
+    # 其余可调项（回退到上游默认值）
     use_stream_response = bool(config.get("use_stream_response", True))
     enable_database_write = bool(config.get("enable_database_write", True))
     dashen_account_max_rps = int(config.get("dashen_account_max_requests_per_second", 5) or 5)
@@ -454,9 +460,8 @@ def generate_config(config: dict) -> str:
     dashen_current_season = int(config.get("dashen_current_season", 24) or 24)
     dashen_history_start_season = int(config.get("dashen_history_start_season", 15) or 15)
     ow_hero_leaderboard_cn_season = int(config.get("ow_hero_leaderboard_cn_season", 4) or 4)
-    analysis_proxy = str(config.get("analysis_proxy", "") or "")
-    patch_notes_use_proxy = bool(config.get("patch_notes_use_international_proxy", False))
-    patch_notes_proxy = str(config.get("patch_notes_international_proxy", "") or "")
+    # AI 锐评的出口跟随同一套代理规则
+    analysis_proxy = resolve_proxy()
 
     return _CONFIG_TEMPLATE.format(
         host=host,
@@ -481,8 +486,6 @@ def generate_config(config: dict) -> str:
         dashen_history_start_season=dashen_history_start_season,
         ow_hero_leaderboard_cn_season=ow_hero_leaderboard_cn_season,
         analysis_proxy=analysis_proxy,
-        patch_notes_use_proxy=patch_notes_use_proxy,
-        patch_notes_proxy=patch_notes_proxy,
     )
 
 

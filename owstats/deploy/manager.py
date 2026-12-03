@@ -217,8 +217,15 @@ class DeployManager:
 
     @property
     def mode(self) -> str:
-        """当前部署模式：auto（一键托管，默认）或 manual（独立链接）。"""
-        return str(self._config.get("deploy_mode", "auto")).lower()
+        """当前部署模式，由「后端地址」是否留空推导，不再单独设开关。
+
+        - 留空 → ``auto``：插件自己装、自己跑、自己重启；
+        - 填了 → ``manual``：只按那个地址发请求，后端由用户自己维护。
+
+        这样配置页少一个「模式」下拉框：想自托管就别填，想连现成的就填，
+        不会出现「模式选 auto 但又填了地址」这种自相矛盾的组合。
+        """
+        return "manual" if str(self._config.get("overstats_api_url", "") or "").strip() else "auto"
 
     @property
     def is_auto_mode(self) -> bool:
@@ -327,27 +334,16 @@ class DeployManager:
         """获取额外的 pip 参数（插件配置项，可留空）。"""
         return str(self._config.get("pip_extra_args", "") or "").strip()
 
-    def _get_proxy_config(self) -> dict:
-        """获取 GitHub 加速代理配置字典，传递给 git_ops。"""
-        return {
-            "github_proxy_enabled": bool(self._config.get("github_proxy_enabled", False)),
-            "github_proxy_primary": str(self._config.get("github_proxy_primary", git_ops.DEFAULT_PROXY_PRIMARY) or git_ops.DEFAULT_PROXY_PRIMARY),
-            "github_proxy_fallback": str(self._config.get("github_proxy_fallback", git_ops.DEFAULT_PROXY_FALLBACK) or git_ops.DEFAULT_PROXY_FALLBACK),
-            "github_proxy_custom": str(self._config.get("github_proxy_custom", "") or ""),
-        }
-
     def _resolve_analysis_credentials(self) -> dict:
         """把 GsCore 已配置的模型解析成后端需要的接口地址 / Key / 模型名。
 
-        用户已经填了完整的「自定义接口」时不动他们填的值；否则读 GsCore 的
-        AI 配置（OpenAI 兼容那一套），避免让用户把同一份凭据再抄一遍。
+        AI 锐评**只**用 GsCore 的模型配置，插件不再提供自定义接口三元组：
+        同一份凭据让用户抄两遍没有意义，而且插件侧留一套就等于多一份泄漏面。
+        GsCore 没配模型时返回空字典，后端会退化成不带锐评出图。
         """
-        custom_fields = ("analysis_base_url", "analysis_api_key", "analysis_model")
-        if all(str(self._config.get(key, "") or "").strip() for key in custom_fields):
-            return {}
         credentials = read_core_ai_credentials()
         if not credentials:
-            logger.info("[OverwatchStats] 没有可用的 GsCore 模型配置，AI 锐评保持自定义接口设置")
+            logger.info("[OverwatchStats] 没有可用的 GsCore 模型配置，AI 锐评不启用")
             return {}
         logger.info(
             f"[OverwatchStats] AI 锐评使用 GsCore 模型 {credentials.get('analysis_model')}"
@@ -468,7 +464,7 @@ class DeployManager:
                 if ok:
                     logs.append(f"[1/6] 账号校验: {msg}")
                 else:
-                    logs.append(f"[1/6] 账号校验: {msg}（先部署，填好账号后 /ow 管理 重启后端 生效）")
+                    logs.append(f"[1/6] 账号校验: {msg}（先部署，填好账号后 /ow后端重启 生效）")
 
                 # 2. 检测 git
                 git_ok = await git_ops.check_git_available()
@@ -479,21 +475,20 @@ class DeployManager:
                 logs.append("[2/6] git 可用性检测: 通过")
 
                 # 3. clone 或 pull
-                proxy_config = self._get_proxy_config()
                 if self._backend_dir.exists() and (self._backend_dir / ".git").exists():
                     logs.append("[3/6] 检测到已有后端代码，执行 git pull 更新...")
-                    ok, msg = await git_ops.pull(self._backend_dir, proxy_config=proxy_config)
+                    ok, msg = await git_ops.pull(self._backend_dir)
                     if not ok:
                         # pull 失败尝试强制重置
                         logs.append(f"[3/6] git pull 失败: {msg}，尝试强制重置...")
-                        ok, msg = await git_ops.fetch_and_reset(self._backend_dir, proxy_config=proxy_config)
+                        ok, msg = await git_ops.fetch_and_reset(self._backend_dir)
                         if not ok:
                             self._set_state(STATE_FAILED, msg)
                             return DeployResult(False, f"代码更新失败: {msg}", logs, time.time() - start_time)
                     logs.append(f"[3/6] 代码更新: {msg}")
                 else:
                     logs.append(f"[3/6] 首次部署，正在克隆仓库: {self.repo_url}")
-                    ok, msg = await git_ops.clone(self.repo_url, self._backend_dir, proxy_config=proxy_config)
+                    ok, msg = await git_ops.clone(self.repo_url, self._backend_dir)
                     if not ok:
                         self._set_state(STATE_FAILED, msg)
                         return DeployResult(False, msg, logs, time.time() - start_time)
@@ -574,10 +569,10 @@ class DeployManager:
                 return DeployResult(True, "后端进程已在运行", [], 0.0)
 
             if not (self._backend_dir / "run.py").exists():
-                return DeployResult(False, "后端代码未部署，请先执行 /ow 管理 部署", [], 0.0)
+                return DeployResult(False, "后端代码未部署，请先执行 /ow后端部署", [], 0.0)
 
             if not venv_ops.exists(self._venv_dir):
-                return DeployResult(False, "虚拟环境未创建，请先执行 /ow 管理 部署", [], 0.0)
+                return DeployResult(False, "虚拟环境未创建，请先执行 /ow后端部署", [], 0.0)
 
             # 确保配置文件是最新的
             ok, msg = config_writer.write_config(self._backend_dir, await self.backend_config())
@@ -619,7 +614,7 @@ class DeployManager:
             logs: list[str] = []
 
             if not (self._backend_dir / ".git").exists():
-                return DeployResult(False, "后端代码未部署，无法更新，请先执行 /ow 管理 部署", logs, time.time() - start_time)
+                return DeployResult(False, "后端代码未部署，无法更新，请先执行 /ow后端部署", logs, time.time() - start_time)
 
             self._set_state(STATE_DEPLOYING)
             try:
@@ -631,11 +626,10 @@ class DeployManager:
 
                 # 2. git pull
                 logs.append("[2/5] 拉取最新代码...")
-                proxy_config = self._get_proxy_config()
-                ok, msg = await git_ops.pull(self._backend_dir, proxy_config=proxy_config)
+                ok, msg = await git_ops.pull(self._backend_dir)
                 if not ok:
                     logs.append(f"[2/5] git pull 失败: {msg}，尝试强制重置...")
-                    ok, msg = await git_ops.fetch_and_reset(self._backend_dir, proxy_config=proxy_config)
+                    ok, msg = await git_ops.fetch_and_reset(self._backend_dir)
                     if not ok:
                         self._set_state(STATE_FAILED, msg)
                         return DeployResult(False, f"代码更新失败: {msg}", logs, time.time() - start_time)
@@ -699,15 +693,16 @@ class DeployManager:
     # ------------------------------------------------------------------ #
 
     async def maybe_auto_start(self) -> None:
-        """插件加载时按配置页开关准备后端。
+        """插件加载时准备后端（自托管模式下才有意义）。
 
-        - 「立即下载并部署后端」被打开：跑一次显式部署（已部署则只启动），
-          结束后关掉开关并写回结果（见 ``_handle_install_request``）；
-        - 否则按「启动时自动准备后端」：未部署则完整部署，已部署只启动；
-        - 上次自动安装失败过就不再自动重试，等用户在配置页点「立即下载」——
+        - 显式「一键安装」（``ow后端部署``）被触发：跑一次部署，已部署则只启动；
+        - 否则：未部署则完整部署，已部署只启动；
+        - 上次自动安装失败过就不再自动重试，等用户执行 ``ow后端部署``——
           否则每次保存配置（= 热重载插件）都会重跑一遍耗时数分钟的下载。
 
-        仅执行一次；manual 模式什么都不做，由用户自己维护后端。
+        仅执行一次；「后端地址」填了（manual）就什么都不做，由用户自己维护后端。
+        原来这里还有一个「启动时自动准备后端」开关，已删除：默认装完即可用，
+        想手动管理的人直接填后端地址即可，不需要先关开关。
         """
         if self._auto_started:
             return
@@ -715,7 +710,7 @@ class DeployManager:
 
         if not self.is_auto_mode:
             if self._install_requested:
-                logger.info("[OverwatchStats] 当前是 manual 模式，一键安装不执行（后端由用户自己维护）")
+                logger.info("[OverwatchStats] 已填写「后端地址」，不自动安装（后端由你自行维护）")
             return
 
         if self._install_requested:
@@ -723,46 +718,44 @@ class DeployManager:
             return
 
         last_failed = self._ui_state.startswith(UI_STATE_FAILED_PREFIX)
-        if not bool(self._config.get("auto_install", True)):
-            return
         if last_failed and not self._is_deployed():
             logger.info(
                 "[OverwatchStats] 上次自动安装失败，跳过自动重试"
-                "（在配置页点「立即下载并部署后端」可重试，详情看 /ow 管理 部署日志）"
+                "（执行 /ow后端部署 可重试，详情看 /ow后端日志）"
             )
             return
 
         if not self._is_deployed():
-            logger.info("[OverwatchStats] 自动安装已开启，开始首次部署后端（耗时数分钟）...")
+            logger.info("[OverwatchStats] 未填写后端地址，开始首次部署后端（耗时数分钟）...")
             if not config_writer.has_valid_accounts(self._config):
                 logger.warning(
                     "[OverwatchStats] 大神账号还没填，后端会先用占位账号启动；"
-                    "填好账号后执行 /ow 管理 重启后端 才会真正生效"
+                    "填好账号后执行 /ow后端重启 才会真正生效"
                 )
             try:
                 result = await self.deploy()
             except Exception as e:
-                logger.warning(f"[OverwatchStats] 自动安装异常: {e}（可手动执行 /ow 管理 部署）")
+                logger.warning(f"[OverwatchStats] 自动安装异常: {e}（可手动执行 /ow后端部署）")
                 return
             if result.success:
                 logger.info(f"[OverwatchStats] 自动安装成功: {result.message}")
             else:
                 logger.warning(
                     f"[OverwatchStats] 自动安装失败: {result.message}"
-                    "（可在配置页点「立即下载并部署后端」重试，详情看 /ow 管理 部署日志）"
+                    "（可执行 /ow后端部署 重试，详情看 /ow后端日志）"
                 )
             return
 
-        logger.info("[OverwatchStats] 自动安装已开启，后端已就绪，自动启动...")
+        logger.info("[OverwatchStats] 后端已就绪，自动启动...")
         try:
             result = await self.start()
         except Exception as e:
-            logger.warning(f"[OverwatchStats] 自动启动异常: {e}（可手动执行 /ow 管理 部署）")
+            logger.warning(f"[OverwatchStats] 自动启动异常: {e}（可手动执行 /ow后端部署）")
             return
         if result.success:
             logger.info(f"[OverwatchStats] 自动启动成功: {result.message}")
         else:
-            logger.warning(f"[OverwatchStats] 自动启动失败: {result.message}（可手动执行 /ow 管理 部署）")
+            logger.warning(f"[OverwatchStats] 自动启动失败: {result.message}（可手动执行 /ow后端部署）")
 
     async def _handle_install_request(self) -> None:
         """执行一次显式「一键安装」请求。

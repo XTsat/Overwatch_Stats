@@ -63,23 +63,21 @@ def normalize_base_url(text: str) -> str:
 def resolve_backend_url(privileged: bool = False) -> str:
     """当前应使用的后端 base 地址。
 
-    优先用配置里的显式地址；auto 托管模式下若配置的还是默认值而端口被改过，
-    以「托管端口」为准，避免改端口后请求打到空端口。
+    规则只有一条：**填了「后端地址」就用它，没填就用插件自托管的那一份**。
+    不再有「模式」开关，也就不会出现模式与地址打架的情况。
     """
     if privileged and bool(cfg.get_config("privileged_backend_enabled")):
         dedicated = normalize_base_url(str(cfg.get_config("privileged_backend_url") or ""))
         if dedicated:
             return dedicated
     configured = normalize_base_url(str(cfg.get_config("overstats_api_url") or ""))
-    if str(cfg.get_config("deploy_mode")) == "auto":
-        host = str(cfg.get_config("backend_host") or "127.0.0.1")
-        port = int(cfg.get_config("backend_port") or 18081)
-        # 容器内监听 0.0.0.0 时，本机访问仍然走 127.0.0.1
-        access_host = "127.0.0.1" if host in ("0.0.0.0", "") else host
-        managed = f"http://{access_host}:{port}/api/v2"
-        if configured in ("", "http://127.0.0.1:18081/api/v2"):
-            return managed
-    return configured or "http://127.0.0.1:18081/api/v2"
+    if configured:
+        return configured
+    host = str(cfg.get_config("backend_host") or "127.0.0.1")
+    port = int(cfg.get_config("backend_port") or 18081)
+    # 容器内监听 0.0.0.0 时，本机访问仍然走 127.0.0.1
+    access_host = "127.0.0.1" if host in ("0.0.0.0", "") else host
+    return f"http://{access_host}:{port}/api/v2"
 
 
 def candidate_urls(privileged: bool = False) -> list[str]:

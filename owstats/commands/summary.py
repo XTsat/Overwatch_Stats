@@ -62,11 +62,24 @@ async def ow_season(bot: Bot, ev: Event):
         return
     accounts = cfg.get_dashen_accounts()
     if not accounts:
-        await send_text(
-            bot,
-            ev,
-            "❌ 赛季总结需要配置「基础 → 大神账号」里的 role_id 与 token，当前还没填。",
-        )
+        # 区分「完全没配置」和「只差 token」：扫码已经能自动识别 role_id，
+        # 用户很可能只缺 App 侧的年度 token，不该让他以为整条都没配。
+        if cfg.has_dashen_role_id():
+            only = cfg.get_dashen_accounts(require_token=False)
+            rid = only[0]["role_id"] if only else "?"
+            await send_text(
+                bot,
+                ev,
+                f"❌ 已经识别到 role_id {rid}，但还缺 token。\n"
+                "token 需要在「大神 App」里取一次（年度有效），"
+                "然后填到 基础 → 大神账号。",
+            )
+        else:
+            await send_text(
+                bot,
+                ev,
+                "❌ 赛季总结需要配置「基础 → 大神账号」里的 role_id 与 token，当前还没填。",
+            )
         return
     account = accounts[0]
     season = next((parse_int(t) for t in tokenize(ev.text) if parse_int(t) is not None), None)

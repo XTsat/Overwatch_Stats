@@ -57,7 +57,23 @@ _module("gsuid_core.logger", logger=_Logger())
 _module("gsuid_core.data_store", get_res_path=lambda *a, **k: __import__("pathlib").Path("/tmp/owstats_test"))
 _module("gsuid_core.bot", Bot=_Any)
 _module("gsuid_core.models", Event=_Any)
-_module("gsuid_core.segment", MessageSegment=_Any)
+class _MessageSegment:
+    """MessageSegment 的桩：真实实现是带静态方法的类，插件用 MessageSegment.text(...)。"""
+
+    @staticmethod
+    def text(content: str) -> dict:
+        return {"type": "text", "data": content}
+
+    @staticmethod
+    def image(data: object) -> dict:
+        return {"type": "image", "data": data}
+
+    @staticmethod
+    def node(nodes: object) -> dict:
+        return {"type": "node", "data": nodes}
+
+
+_module("gsuid_core.segment", MessageSegment=_MessageSegment)
 _module("gsuid_core.sv", SV=_Any, Plugins=_Any)
 _module("gsuid_core.server", on_core_start=lambda *a, **k: (lambda f: f), on_core_start_before=lambda *a, **k: (lambda f: f))
 class _FakeApp:
@@ -103,7 +119,15 @@ _module(
 )
 _module("gsuid_core.utils.plugins_config.button_action", ButtonReport=_Any, register_config_button=lambda *a, **k: None)
 _module("gsuid_core.config", core_config=_Any())
-_module("gsuid_core.gss", gss=_Any())
+class _Gss:
+    """GsServer 单例的桩：真实对象有 active_bot 字典，插件后台推送依赖它。"""
+
+    def __init__(self) -> None:
+        self.active_bot: dict[str, Any] = {}
+
+
+GSS = _Gss()
+_module("gsuid_core.gss", gss=GSS)
 _module("gsuid_core.subscribe", gs_subscribe=_Any())
 
 

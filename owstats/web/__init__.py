@@ -1,5 +1,5 @@
-"""网页子模块：扫码登录、一键登录页与配置页按钮。"""
+"""网页子模块：扫码登录与网页登录页。"""
 
-from . import buttons, login, qr_login  # noqa: F401 - import 即注册路由与按钮
+from . import login, qr_login  # noqa: F401 - import 即注册路由
 
-__all__ = ["buttons", "login", "qr_login"]
+__all__ = ["login", "qr_login"]
