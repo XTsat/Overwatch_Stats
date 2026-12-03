@@ -1,0 +1,130 @@
+# AGENTS.md — OverwatchStats（GsCore 插件）
+
+> 本文件是任何 AI 编码代理（agent）进入本仓库时的**必读入口**：身份、必须遵守的硬规则、细则索引。
+> 规范正文按主题外置在 `docs/`，**动手前按索引读对应页**（不在自动注入范围内，用 `read` 打开）。
+>
+> 适用项目：**GsCore（`gsuid_core`）插件**，Python ≥3.10，package 布局，指令前缀 `ow`。
+>
+> **规范版本**：v1.0.0（2026-12-04）
+> **来源**：入口 + `docs/` 外置的骨架照 [agent-templates](https://github.com/XTsat/agent-templates) 的 `templates/astrbot-plugin`（`generic` 兜底），**规则按 GsCore 口径重写**——本仓库是 GsCore 插件，不是 AstrBot 插件。宿主 API 的权威来源是官方文档：<https://docs.sayu-bot.com/>（AI 能力见 [AI Core 插件开发](https://docs.sayu-bot.com/AIFeatures/ai_core_api_for_plugins.html)）。
+> 用户说「更新 AGENTS」时：取上游模板最新版比对结构 → 对照现状代码与 GsCore 官方文档逐节核对（**含 `docs/` 各页**）→ 合并（保留本项目已回填的插件名、前缀、目录结构与特有约定）→ 展示 diff 与改动清单，等用户确认后落盘。**`docs/` 必须整个带走**（缺页 = 那类规则静默失效）；**禁止整文件覆盖**。
+
+---
+
+## 1. 项目概览
+
+守望先锋国服战绩查询插件：绑定战网 ID 后，群内发 `ow今日` 就能拿到战绩图。
+**图片全部由后端（Overstats）渲染**，插件只做三件事：解析指令 → 请求后端 → 把图发出去；插件自己不画战绩图。
+
+**只支持 GsCore**（AstrBot 版在原仓库 `astrbot_plugin_overwatch_stats` 独立维护）。跨端移植的想法先与用户确认，不默认双端同仓。
+
+模块清单与各层职责见 [`docs/structure.md`](docs/structure.md)。
+
+## 2. 目录结构与架构
+
+硬约束：
+
+- **package 布局**：根目录 `__init__.py` 只做「带进子包 + 启动钩子」，实现在同名子包 `owstats/`。**不改用 nested**（nested 要求子目录名与插件目录名逐字一致，仓库改名即断）。
+- **目录名即插件名**：仓库目录必须叫 `OverwatchStats`，与 `Plugins(name="OverwatchStats")`、`register_help("OverwatchStats", ...)` 一致。
+- **依赖方向单向**：入口 / `commands/` → `context`、`reply`、`args` → `backend`、`binding`、`dashen` → `config`、`const`；模块级不反向 import 指令模块（`context`/`reply` 现有的函数内延迟 import 是已知妥协，改群配置时抽走）。
+
+新增文件按 [`docs/structure.md`](docs/structure.md) 的归属表归位，照相邻相似文件的写法动手。
+
+## 3. 技术栈与依赖
+
+Python ≥3.10（GsCore 容器实测 3.12）、`httpx` 是唯一硬依赖、`ruff`（line-length 120）+ `pytest` 做验证。
+重依赖**惰性加载**：`playwright`（扫码登录）、`PIL`（图片压缩、帮助图标）延迟到启动钩子或函数内 import，缺失时给可读提示，不让插件加载失败。
+不引渲染库、ORM 之外的框架或日志库；依赖只进 `pyproject.toml`。细则见 [`docs/code.md`](docs/code.md)。
+
+## 4. 核心代码规范
+
+硬规则（细节与正反例见 [`docs/code.md`](docs/code.md)）：
+
+- **日志唯一来源** `from gsuid_core.logger import logger`，每条以 `[OverwatchStats]` 开头并可带域（`[OverwatchStats][部署]`）；禁用 `import logging` 与第三方日志库。
+- **类型**：函数签名全量注解；跨模块契约写具体类型；`Any` 只留给「后端 JSON / 宿主未标类型」，`# type: ignore` 只用于宿主类型声明与实际不符处并同行注明原因。
+- **禁止阻塞事件循环**：git / pip / 起进程一律 `asyncio.create_subprocess_exec`；浏览器、PIL 重处理走 `asyncio.to_thread`。
+- **错误**：外部 IO 必须 try/except 并记日志；空 `except` 仅限幂等清理/兜底路径且同行写明理由；用户可见错误文案统一进 `const.FRIENDLY_UPSTREAM_ERRORS`。
+- **敏感信息**：`token` / 密码不进日志、不进聊天、不进 URL 查询串；`role_id` 只在本人查自己状态时展示（`ow我的`），不做群广播、不写日志；凭据类配置项必须 `secret=True`。
+- **用户数据只落** `data/OverwatchStats/`（`const.DATA_DIR`）；**禁止写插件自身目录**（更新/重装会覆盖）。
+- **文案**：用户可见文本中文、动词开头，状态用项目既有 emoji 前缀（✅ 成功 / ❌ 失败 / ℹ️ 无内容 / 🛠 维护中）。
+
+## 5. 指令与触发器
+
+- 所有指令挂在 `ow` 前缀下，`allow_empty_prefix=False`，**不注册裸指令**（避免和别的插件撞车）。
+- 分发顺序是「全匹配优先 → 优先级 → 关键字长度降序」，且命中后 `block=True` 即停：`on_command` 是 **startswith**、余下文本进 `ev.text`，所以 `ow扫码状态` 会先于 `ow扫码` 命中（走长度排序）。要表达精确相等就用 `on_fullmatch`（如 `ow后端部署日志`），别依赖注册顺序。
+- 管理类指令用 `SV(..., pm=1)` 限制为管理员（GsCore 权限是 `user_pm`，0 = 主人、数字越大越低；**没有 AstrBot 那种 `@filter.permission_type` 装饰器**）。
+- 新增 / 删除指令同步四处：`HELP_TEXT`（`ow帮助` 与 `ow全部` 共用这一份）、`QUICK_GUIDE`（`ow速查`）、`ow管理帮助`、README 指令表。
+
+注册写法、参数解析、帮助同步、群配置与定时推送细则见 [`docs/commands.md`](docs/commands.md)。
+
+## 6. 配置与数据表
+
+- 全部配置项在 `owstats/config.py` 的 `CONFIG_DEFAULT` 里声明（GsCore `StringConfig` 家族），网页控制台自动渲染——**配置页就是这份字典，没有第二个地方**。
+- 配置页**平铺**：不加 `GsDivider`、不放按钮（动作交给指令）、敏感项 `secret=True`。
+- **能复用 GsCore 的就不重复声明**：模型凭据走 Core 的 AI 配置、Git 加速走 Core 镜像源、HTTP 代理走环境变量；只保留 GsCore 没有的（大神专用代理、备用后端地址、限流参数）。
+- 新增配置项**三处同步**：`CONFIG_DEFAULT` + `get_config` 读取点 + README 配置表。
+- 新增数据表**两处登记**：`owstats/schema.py` 的 `MODELS`（建表 + 补列）与 `owstats/admin_models.py` 的 `@site.register_admin`（否则网页「数据库管理」页看不到它）。
+
+配置字段格式见 [`docs/config.md`](docs/config.md)，表模型与迁移见 [`docs/database.md`](docs/database.md)。
+
+## 7. 后端与部署
+
+后端（Overstats）是**图片的生产者**，契约只有一条：`POST` 端点 → 图片字节或结构化错误码（只认 200、校验图片魔数、超时默认 600s）。地址归一化、备用地址切换、错误码映射见 [`docs/backend.md`](docs/backend.md)。
+
+部署子系统（`owstats/deploy/`）在本机克隆仓库、建 venv、装依赖、起进程、健康检查，是**唯一**允许起子进程的地方且全部异步；改动前先读 `docs/backend.md` 的「部署与运维」节。
+
+## 8. AI 集成（GsCore AI Core）
+
+**当前状态：尚未接入**（代码里 0 处 `@ai_tools` / `to_ai`），本节是接入时必守的规则。
+
+AI 能力的 API 口径**只以官方文档为准**，不凭印象写：<https://docs.sayu-bot.com/AIFeatures/ai_core_api_for_plugins.html>。
+
+硬约束：
+
+- AI 工具是**指令实现的包装**，不是第二套业务逻辑：先有函数被指令调用，再把它包成 `@ai_tools` 或给触发器加 `to_ai=`。
+- 插件的 `category` 只能用 `common` / `default`（`self` / `buildin` / `meta` 是核心特权分类，插件声明会被重定向）。
+- 有副作用的动作（部署、重启、封禁、登录写凭据）不给 AI 直接执行；给出对应指令让用户自己发。
+- 工具返回给模型的是**文本结论**，图片走 `bot.send` 发出，不把 base64 塞回上下文。
+
+`to_ai` 桥接、工具注册、知识库与别名、`create_agent`、Skills 注册细则见 [`docs/ai.md`](docs/ai.md)。
+
+## 9. 网页控制台
+
+- 自定义页面 / 接口走 `from gsuid_core.web_app import app` 的 FastAPI 路由，路径带插件小写名（`/overwatchstats/...`）。
+- 登录链接**一次性、限时、绑定发起人**；凭据回写数据库，不落配置、不回显给聊天。
+- 数据表展示走 `@site.register_admin`；插件图标是仓库根的 `ICON.png`。
+
+安全与页面细则见 [`docs/web.md`](docs/web.md)。
+
+## 10. 文档维护规范（强制）
+
+**未同步 `README.md` = 任务未完成。** README 的读者是插件使用者，只写「能做什么、怎么装、怎么配、怎么用」。
+
+| 要做的事 | 先读 |
+|---|---|
+| 写 / 改 `README.md`（写作视角、板块结构） | [`docs/readme.md`](docs/readme.md) |
+| 发版、改版本号、写变更说明 | [`docs/release.md`](docs/release.md) |
+| 写代码（命名、类型、日志、并发、错误） | [`docs/code.md`](docs/code.md) |
+| 定目录结构、新文件放哪 | [`docs/structure.md`](docs/structure.md) |
+| 加 / 改指令与触发器 | [`docs/commands.md`](docs/commands.md) |
+| 加 / 改配置项 | [`docs/config.md`](docs/config.md) |
+| 加 / 改数据表、补列、迁移 | [`docs/database.md`](docs/database.md) |
+| 改后端契约、部署与运维 | [`docs/backend.md`](docs/backend.md) |
+| 加 AI 工具、知识库、Skill | [`docs/ai.md`](docs/ai.md) |
+| 改网页页面 / 登录链路 / 管理页 | [`docs/web.md`](docs/web.md) |
+| 写 PR 描述、留会话记录 | [`docs/notes.md`](docs/notes.md) |
+| 提交信息（type / scope / subject / 粒度） | [`docs/commit.md`](docs/commit.md) |
+| 收尾自查（三档清单） | [`docs/checklist.md`](docs/checklist.md) |
+
+**多会话并行**：改 `README.md` 这类多人共享的文件前必须先读当前内容，只做**定位式追加**，**严禁整文件覆盖**（会盖掉他人条目）。协议本身见 [`docs/release.md`](docs/release.md) 的「多会话并行开发」节——该文件缺失时本句只是残缺提醒，协议失效。
+
+## 11. 提交与发布流程
+
+- **提交前先展示**：待提交文件清单 + `git diff --stat` + **2–3 个候选提交标题**（注明侧重并标出推荐项），用户选定后才 commit。
+- **只有用户明确要求时才 commit**；**禁止自动推送**：commit 后停手汇报。推送须复述用户本轮原话、展示待推提交（hash + 标题）与目标分支/tag，取得本轮确认后才推；授权一次性（确认 commit ≠ 授权 push）。
+- **版本号只在发版时递增**：唯一来源 `owstats/version.py`，`pyproject.toml` 与 README 版本字样同步。
+- 提交信息的内容标准、SemVer 档位、提交前验证命令见 [`docs/commit.md`](docs/commit.md)。
+
+## 12. 最终检查清单
+
+三档清单（每次改动完成时 / 提交前 / 按需）见 [`docs/checklist.md`](docs/checklist.md)。每次收尾至少自查三条：日志来源只有 `gsuid_core.logger`、README 已同步、`ruff check .` 与 `pytest` 已跑。
