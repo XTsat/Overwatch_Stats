@@ -26,6 +26,15 @@ class _Any:
     def __iter__(self):
         return iter(())
 
+    def __int__(self) -> int:
+        return 0
+
+    def __float__(self) -> float:
+        return 0.0
+
+    def __bool__(self) -> bool:
+        return False
+
 
 def _module(name: str, **attrs: Any) -> None:
     if name in sys.modules:
@@ -42,6 +51,8 @@ class _Logger:
 
 # ── gsuid_core 桩 ────────────────────────────────────────────────
 _module("gsuid_core")
+# 让 gsuid_core 成为真正的包，才能挂子模块
+sys.modules["gsuid_core"].__path__ = []  # type: ignore[attr-defined]
 _module("gsuid_core.logger", logger=_Logger())
 _module("gsuid_core.data_store", get_res_path=lambda *a, **k: __import__("pathlib").Path("/tmp/owstats_test"))
 _module("gsuid_core.bot", Bot=_Any)
@@ -92,4 +103,24 @@ _module(
 )
 _module("gsuid_core.utils.plugins_config.button_action", ButtonReport=_Any, register_config_button=lambda *a, **k: None)
 _module("gsuid_core.config", core_config=_Any())
+_module("gsuid_core.gss", gss=_Any())
+_module("gsuid_core.subscribe", gs_subscribe=_Any())
+
+
+class _Scheduler:
+    """scheduler 桩：装饰器原样返回函数，get_jobs 返回空。"""
+
+    def scheduled_job(self, *args, **kwargs):
+        return lambda func: func
+
+    def get_jobs(self):
+        return []
+
+
+_module("gsuid_core.aps", scheduler=_Scheduler())
 _module("sqlmodel", Field=lambda *a, **k: None)
+
+_module("gsuid_core.help")
+_module("gsuid_core.help.utils", register_help=lambda *a, **k: None)
+_module("PIL")
+_module("PIL.Image", Image=_Any)

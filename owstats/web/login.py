@@ -60,8 +60,9 @@ def create_session(user_id: str) -> str:
 
 
 def _session_or_none(token: str) -> LoginSession | None:
+    """取可用会话：过期或已提交过的一律视为失效（一次性链接）。"""
     session = _sessions.get(token)
-    if session is None or session.expired:
+    if session is None or session.expired or session.done:
         return None
     return session
 

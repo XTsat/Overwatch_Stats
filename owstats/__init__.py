@@ -50,10 +50,12 @@ async def _startup() -> None:
 
 @on_core_start(priority=20)
 async def _register_login_routes() -> None:
-    """注册网页一键登录路由（获取大神 role_id / token）。"""
+    """注册网页一键登录路由（获取大神 role_id / token）与全局帮助入口。"""
+    from .help import register_ow_help
     from .web.login import register_login_routes
 
     register_login_routes()
+    register_ow_help()
 
 
 def __getattr__(name: str):  # pragma: no cover - 仅用于类型/调试

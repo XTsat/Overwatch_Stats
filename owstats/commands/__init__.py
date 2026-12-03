@@ -1,5 +1,25 @@
 """指令模块：import 即注册（SV 在模块级声明）。"""
 
-from . import admin, bind, charts, help_command, info, login, players, summary  # noqa: F401
+from . import (
+    admin,
+    bind,
+    charts,
+    help_command,
+    info,
+    login,
+    players,
+    subscribe,
+    summary,
+)  # noqa: F401
 
-__all__ = ["admin", "bind", "charts", "help_command", "info", "login", "players", "summary"]
+__all__ = [
+    "admin",
+    "bind",
+    "charts",
+    "help_command",
+    "info",
+    "login",
+    "players",
+    "subscribe",
+    "summary",
+]
