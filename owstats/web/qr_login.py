@@ -20,6 +20,7 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from gsuid_core.logger import logger
@@ -138,6 +139,27 @@ Object.defineProperty(navigator, 'plugins', {get: () => [1, 2, 3, 4, 5]});
 Object.defineProperty(navigator, 'languages', {get: () => ['zh-CN', 'zh']});
 window.chrome = window.chrome || {runtime: {}};
 """
+
+
+# 持久化浏览器配置目录。
+#
+# 每次登录都开全新临时浏览器，指纹和 cookie 全变，风控会当成陌生设备，
+# 更容易弹验证码。复用同一个 user-data-dir 后，浏览器在网易看来就是
+# 「同一台设备反复访问」，滑块出现概率明显降低（也更像真人使用习惯）。
+# 这不是绕过验证：真弹出来仍然要你手动过。
+_PROFILE_DIR = None
+
+
+def profile_dir() -> "Path":
+    """登录用的持久化浏览器配置目录（懒加载，避免 import 时就建目录）。"""
+    global _PROFILE_DIR
+    if _PROFILE_DIR is None:
+        from ..const import DATA_DIR
+
+        path = Path(DATA_DIR) / "browser_profile"
+        path.mkdir(parents=True, exist_ok=True)
+        _PROFILE_DIR = path
+    return _PROFILE_DIR
 
 
 _GRAB_QR_JS = """async () => {
@@ -344,6 +366,122 @@ _FETCH_TOKEN_JS = """async (roleId) => {
 }"""
 
 
+def resolve_and_fetch_token(page: Any, role_id: int = 0) -> dict[str, Any]:
+    """在已登录的页面上识别 role_id 并换 token。
+
+    扫码和密码登录共用这一段：先收候选（充值中心接口 + 网络监听 + 页面链接），
+    再逐个拿候选去换 token，**只有换出 token 的那个才算数**——
+    错误 ID 会被上游直接拒绝，所以猜来的值不会污染配置。
+
+    返回 ``{"token": str, "role_id": int, "source": str, "error": str}``。
+    """
+    candidates: list[int] = []
+    if role_id > 0:
+        candidates.append(role_id)
+    else:
+        sniffed: list[int] = []
+
+        def _on_response(resp) -> None:
+            url = resp.url
+            if not any(
+                k in url
+                for k in (
+                    "channel-role-binding/query",
+                    "role_list",
+                    "blizzard/accounts",
+                    "my_game_list",
+                    "role_record",
+                    "act_role_info",
+                )
+            ):
+                return
+            try:
+                payload = resp.json()
+            except Exception:  # noqa: BLE001 - 非 JSON 响应直接跳过
+                return
+            for found in _deep_role_ids(payload):
+                if found not in sniffed:
+                    sniffed.append(found)
+            if sniffed:
+                logger.info(f"[OverwatchStats] 从 {url.split('?')[0]} 抓到 role_id 候选: {sniffed}")
+
+        page.on("response", _on_response)
+        try:
+            page.goto(_PAY_BIND_PAGE, timeout=45000, wait_until="domcontentloaded")
+            page.wait_for_timeout(3000)
+        except Exception as exc:  # noqa: BLE001 - 绑定页失败退回充值中心
+            logger.debug(f"[OverwatchStats] 打开绑定页失败，退回充值中心: {exc}")
+            try:
+                page.goto(_PAY_HOME, timeout=45000, wait_until="domcontentloaded")
+                page.wait_for_timeout(2500)
+            except Exception as exc2:  # noqa: BLE001 - 都失败就在当前页识别
+                logger.debug(f"[OverwatchStats] 充值中心也打不开，仍在原页识别: {exc2}")
+        for item in sniffed:
+            if item not in candidates:
+                candidates.append(item)
+        try:
+            info = page.evaluate(_RESOLVE_ROLE_ID_JS)
+            raw_list = info.get("candidates") or ([info.get("roleId")] if info.get("roleId") else [])
+            for item in raw_list:
+                try:
+                    value = int(str(item))
+                except (TypeError, ValueError):
+                    continue
+                if value > 0 and value not in candidates:
+                    candidates.append(value)
+            if candidates:
+                logger.info(f"[OverwatchStats] role_id 候选: {candidates}（来源 {info.get('source')}）")
+            else:
+                tried = info.get("tried") or []
+                logger.info(f"[OverwatchStats] 没有 role_id 候选，已尝试: {' / '.join(tried) or '无'}")
+        except Exception as exc:  # noqa: BLE001 - 识别失败不影响手填
+            logger.warning(f"[OverwatchStats] 识别 role_id 异常: {exc}")
+
+    if not candidates:
+        return {"token": "", "role_id": 0, "source": "", "error": "没能拿到 role_id"}
+
+    # 换 token 必须回到 ds.163.com —— window.sig 只在该域存在
+    for _attempt in range(3):
+        try:
+            page.goto(DS_HOME, timeout=45000, wait_until="domcontentloaded")
+            if page.evaluate("typeof window.sig") == "object":
+                break
+        except Exception as exc:  # noqa: BLE001 - 重试
+            logger.debug(f"[OverwatchStats] 回到 ds.163.com 失败: {exc}")
+        page.wait_for_timeout(2000)
+
+    token = ""
+    confirmed_id = 0
+    last_raw = ""
+    logger.info(f"[OverwatchStats] 开始逐个验证 role_id 候选（共 {len(candidates)} 个）")
+    for candidate in candidates:
+        try:
+            result = page.evaluate(_FETCH_TOKEN_JS, candidate)
+        except Exception as exc:  # noqa: BLE001 - 换下一个候选
+            logger.debug(f"[OverwatchStats] 候选 {candidate} 取 token 异常: {exc}")
+            last_raw = f"EXCEPTION: {exc}"
+            continue
+        last_raw = str(result.get("raw") or "")
+        got_token = str(result.get("token") or "")
+        if not got_token:
+            logger.info(f"[OverwatchStats] 候选 {candidate} 换不出 token: {last_raw[:120]}")
+            continue
+        token = got_token
+        try:
+            confirmed_id = int(result.get("roleId") or candidate)
+        except (TypeError, ValueError):
+            confirmed_id = candidate
+        if confirmed_id != candidate:
+            logger.info(
+                f"[OverwatchStats] 候选 {candidate} 换出 token，但响应 roleId={confirmed_id}，以响应为准"
+            )
+        break
+
+    if token:
+        return {"token": token, "role_id": confirmed_id, "source": "token响应", "error": ""}
+    return {"token": "", "role_id": candidates[0], "source": "", "error": last_raw or "（无响应）"}
+
+
 def start(user_id: str, role_id: int = 0, timeout: float = QR_TTL) -> QrSession:
     """起一个扫码会话：同步打开浏览器并抓到二维码，返回带图片的会话。
 
@@ -357,18 +495,22 @@ def start(user_id: str, role_id: int = 0, timeout: float = QR_TTL) -> QrSession:
     def worker() -> None:
         sync_playwright = _require_playwright()
         with sync_playwright() as pw:
-            browser = pw.chromium.launch(
+            # 用持久化配置启动：复用 cookie/指纹，降低被当成陌生设备而弹验证的概率。
+            # launch_persistent_context 自带 context，不需要再 new_context。
+            context = pw.chromium.launch_persistent_context(
+                str(profile_dir()),
+                headless=True,
+                viewport={"width": 1280, "height": 900},
                 args=[
                     "--no-sandbox",
                     "--disable-dev-shm-usage",
                     # 关掉自动化标志，配合 _STEALTH_JS 一起降低被识别概率
                     "--disable-blink-features=AutomationControlled",
-                ]
+                ],
             )
             try:
-                context = browser.new_context(viewport={"width": 1280, "height": 900})
                 context.add_init_script(_STEALTH_JS)
-                page = context.new_page()
+                page = context.pages[0] if context.pages else context.new_page()
                 page.goto(DS_HOME, timeout=45000, wait_until="domcontentloaded")
                 for sel in ("text=登录", "text=登录/注册"):
                     try:
@@ -464,151 +606,24 @@ def start(user_id: str, role_id: int = 0, timeout: float = QR_TTL) -> QrSession:
                 else:
                     logger.warning("[OverwatchStats] 登录态未就绪：GOD_UUID 为空，取 token 很可能失败")
 
-                # ── 取 token，并借响应里的 roleId 复核身份 ──
-                #
-                # 权威来源是 getReportToken 的 result.roleId：只要有一个候选 ID
-                # 能换出 token，响应里的 roleId 就是真实值。因此这里不追求
-                # 「先准确识别 ID」，而是「先拿到能换 token 的 ID，再用响应纠正」。
-                candidates: list[int] = []
-                if role_id > 0:
-                    candidates.append(role_id)
-                else:
-                    # 先装网络监听：充值中心页面自己会拉角色列表，
-                    # 从真实响应里取 role_id 比猜 DOM/URL 可靠得多。
-                    sniffed: list[int] = []
-
-                    def _on_response(resp) -> None:
-                        url = resp.url
-                        if not any(
-                            k in url
-                            for k in (
-                                "channel-role-binding/query",
-                                "role_list",
-                                "blizzard/accounts",
-                                "my_game_list",
-                                "role_record",
-                                "act_role_info",
-                            )
-                        ):
-                            return
-                        try:
-                            payload = resp.json()
-                        except Exception:  # noqa: BLE001 - 非 JSON 响应直接跳过
-                            return
-                        for found in _deep_role_ids(payload):
-                            if found not in sniffed:
-                                sniffed.append(found)
-                        if sniffed:
-                            logger.info(f"[OverwatchStats] 从 {url.split('?')[0]} 抓到 role_id 候选: {sniffed}")
-
-                    page.on("response", _on_response)
-                    try:
-                        page.goto(_PAY_HOME, timeout=45000, wait_until="domcontentloaded")
-                        page.wait_for_timeout(4000)
-                    except Exception as exc:  # noqa: BLE001 - 跳转失败就退回当前页
-                        logger.debug(f"[OverwatchStats] 打开充值中心失败，仍在原页识别: {exc}")
-                    for item in sniffed:
-                        if item not in candidates:
-                            candidates.append(item)
-                    try:
-                        info = page.evaluate(_RESOLVE_ROLE_ID_JS)
-                        raw_list = info.get("candidates") or ([info.get("roleId")] if info.get("roleId") else [])
-                        for item in raw_list:
-                            try:
-                                value = int(str(item))
-                            except (TypeError, ValueError):
-                                continue
-                            if value > 0 and value not in candidates:
-                                candidates.append(value)
-                        if candidates:
-                            logger.info(f"[OverwatchStats] role_id 候选: {candidates}（来源 {info.get('source')}）")
-                        else:
-                            tried = info.get("tried") or []
-                            logger.info(f"[OverwatchStats] 没有 role_id 候选，已尝试: {' / '.join(tried) or '无'}")
-                    except Exception as exc:  # noqa: BLE001 - 识别失败不影响手填
-                        logger.warning(f"[OverwatchStats] 识别 role_id 异常: {exc}")
-
-                if not candidates:
-                    session.status = "failed"
-                    session.message = (
-                        "扫码成功，但没能拿到 role_id。\n"
-                        "可在充值中心 → 守望先锋页面按 F12 → Network 搜 role_id，"
-                        "然后发 ow扫码 <role_id> 重试"
-                    )
-                    return
-
-                # 逐个候选换 token，第一个换出 token 的就是真的。
-                # 错误的 ID 会被上游直接拒绝（不会返回 token），因此这里
-                # **只采信换出 token 的那个**，任何猜来的 ID 都不会污染配置。
-                #
-                # 重要：换 token 必须回到 ds.163.com —— window.sig 只在该域存在，
-                # 在 pay 页面调用会抛 ReferenceError，被当成「无响应」。
+                # ── 识别 role_id 并换 token（与密码登录共用同一段逻辑）──
                 session.message = "正在换取 token…"
-                token = ""
-                confirmed_id = 0
-                last_raw = ""
-                logger.info(f"[OverwatchStats] 开始逐个验证 role_id 候选（共 {len(candidates)} 个）")
-                for attempt in range(3):
-                    try:
-                        page.goto(DS_HOME, timeout=45000, wait_until="domcontentloaded")
-                        if page.evaluate("typeof window.sig") == "object":
-                            break
-                    except Exception as exc:  # noqa: BLE001 - 重试
-                        logger.debug(f"[OverwatchStats] 回到 ds.163.com 失败（第 {attempt + 1} 次）: {exc}")
-                    page.wait_for_timeout(2000)
-                try:
-                    probe = page.evaluate("""() => {
-                      const ck = n => (document.cookie.split('; ').find(c => c.startsWith(n+'=')) || '')
-                          .split('=').slice(1).join('=');
-                      return {
-                        sig: typeof window.sig,
-                        uid: ck('GOD_UUID') ? 'present' : 'EMPTY',
-                        xsrf: ck('GL-XSRF-TOKEN') ? 'present' : 'EMPTY',
-                        device: localStorage.getItem('ns-client-id') || 'EMPTY',
-                        cookies: document.cookie.split('; ').map(c => c.split('=')[0]).join(','),
-                      };
-                    }""")
-                    logger.info(f"[OverwatchStats] 取 token 前的登录态: {probe}")
-                except Exception as exc:  # noqa: BLE001 - 仅诊断
-                    logger.debug(f"[OverwatchStats] 登录态探测失败: {exc}")
-
-                for candidate in candidates:
-                    try:
-                        result = page.evaluate(_FETCH_TOKEN_JS, candidate)
-                    except Exception as exc:  # noqa: BLE001 - 换下一个候选
-                        logger.debug(f"[OverwatchStats] 候选 {candidate} 取 token 异常: {exc}")
-                        last_raw = f"EXCEPTION: {exc}"
-                        continue
-                    last_raw = str(result.get("raw") or "")
-                    got_token = str(result.get("token") or "")
-                    if not got_token:
-                        logger.info(f"[OverwatchStats] 候选 {candidate} 换不出 token: {last_raw[:120]}")
-                        continue
-                    token = got_token
-                    try:
-                        confirmed_id = int(result.get("roleId") or candidate)
-                    except (TypeError, ValueError):
-                        confirmed_id = candidate
-                    if confirmed_id != candidate:
-                        logger.info(
-                            f"[OverwatchStats] 候选 {candidate} 换出 token，"
-                            f"但响应 roleId={confirmed_id}，以响应为准"
-                        )
-                    session.role_id_source = session.role_id_source or "token响应"
-                    break
+                result = resolve_and_fetch_token(page, role_id)
+                token = str(result.get("token") or "")
+                confirmed_id = int(result.get("role_id") or 0)
+                last_raw = str(result.get("error") or "")
 
                 if not token:
-                    # token 拿不到也要把 role_id 留下来（用户可能稍后在 App 侧补 token），
-                    # 同时把 session.role_id 设上，让提示能带上具体 ID。
-                    best = candidates[0]
+                    best = confirmed_id or 0
                     session.role_id = best
-                    try:
-                        from .. import config as cfg
+                    if best > 0:
+                        try:
+                            from .. import config as cfg
 
-                        cfg.save_dashen_account(best, "", note="扫码识别，待补 token")
-                        logger.info(f"[OverwatchStats] 已保存 role_id={best}（token 待补）")
-                    except Exception as exc:  # noqa: BLE001 - 存不下不影响报错
-                        logger.warning(f"[OverwatchStats] 保存 role_id 失败: {exc}")
+                            cfg.save_dashen_account(best, "", note="扫码识别，待补 token")
+                            logger.info(f"[OverwatchStats] 已保存 role_id={best}（token 待补）")
+                        except Exception as exc:  # noqa: BLE001 - 存不下不影响报错
+                            logger.warning(f"[OverwatchStats] 保存 role_id 失败: {exc}")
                     session.status = "failed"
                     if "NOT_LOGGED_IN" in last_raw:
                         session.message = (
@@ -616,21 +631,14 @@ def start(user_id: str, role_id: int = 0, timeout: float = QR_TTL) -> QrSession:
                             "请确认在大神 App 里真的点了「确认登录」，然后重发 ow扫码。"
                         )
                     elif "签名无效" in last_raw or '"code":825' in last_raw:
-                        # 已实测：这个接口在网页端签名一律被拒（连大神站点自己的
-                        # 签名函数也一样 825），token 需要在 App 侧取。不再让用户
-                        # 反复扫码重试，直接给出可执行的下一步。
                         session.message = (
-                            f"已识别到 role_id={candidates[0]}，但大神接口"
-                            "拒绝网页端签名（code 825）。\n"
-                            "token 需要在**大神 App** 里取一次，然后填到插件配置的"
-                            "「大神账号」里（token 是年度有效的）。\n"
-                            "role_id 已自动识别，只需补 token 即可。"
+                            f"已识别到 role_id={best or '（未知）'}，但大神接口拒绝网页端签名（code 825）。\n"
+                            "token 需要在**大神 App** 里取一次，然后填到插件配置的「大神账号」里。"
                         )
                     else:
                         session.message = (
-                            f"扫码成功，但 {len(candidates)} 个 role_id 候选都换不出 token。\n"
-                            f"上游返回：{last_raw[:120] or '（无响应）'}\n"
-                            "可发 ow扫码 <role_id> 手动指定（充值中心 F12 搜 role_id）"
+                            f"扫码成功，但换 token 失败。\n上游返回：{last_raw[:120] or '（无响应）'}\n"
+                            "可重发 ow扫码 再试一次；持续失败请查看 GsCore 日志"
                         )
                     return
 
@@ -647,7 +655,10 @@ def start(user_id: str, role_id: int = 0, timeout: float = QR_TTL) -> QrSession:
                     session.message = f"扫码登录失败：{exc}"
             finally:
                 ready.set()
-                browser.close()
+                try:
+                    context.close()
+                except Exception:  # noqa: BLE001 - 关闭失败不影响结果
+                    pass
 
     thread = threading.Thread(target=worker, name="ow-qr-login", daemon=True)
     session._thread = thread
@@ -660,3 +671,69 @@ def start(user_id: str, role_id: int = 0, timeout: float = QR_TTL) -> QrSession:
         session.message = session.message or "二维码生成超时"
         raise LoginUnavailable(session.message)
     return session
+
+
+# ── HTTP 路由（网页内扫码）────────────────────────────────────────
+# 让用户直接在插件页面里看到二维码，不用回群里发指令。
+
+from fastapi import Request  # noqa: E402
+from fastapi.responses import JSONResponse  # noqa: E402
+from gsuid_core.web_app import app  # noqa: E402
+
+_web_sessions: dict[str, QrSession] = {}
+
+
+@app.post("/api/overwatchstats/qr/start")
+async def ow_qr_web_start(request: Request) -> JSONResponse:
+    """在网页里起一次扫码登录，返回二维码 base64。"""
+    import base64 as _b64
+
+    from .login import _session_or_none
+
+    try:
+        payload = await request.json()
+    except Exception:  # noqa: BLE001 - 空请求体也允许
+        payload = {}
+    auth = str(payload.get("auth") or "")
+    if _session_or_none(auth) is None:
+        return JSONResponse({"ok": False, "message": "链接已失效，请重新发送 ow登录"}, status_code=410)
+
+    old = _web_sessions.get(auth)
+    if old is not None and not old.finished:
+        old.cancel()
+    try:
+        session = await __import__("asyncio").to_thread(start, auth, 0)
+    except LoginUnavailable as exc:
+        return JSONResponse({"ok": False, "message": str(exc)}, status_code=503)
+    except Exception as exc:  # noqa: BLE001 - 浏览器异常要给出可读原因
+        logger.warning(f"[OverwatchStats] 网页扫码启动失败: {exc}")
+        return JSONResponse({"ok": False, "message": f"扫码启动失败：{exc}"}, status_code=500)
+    _web_sessions[auth] = session
+    return JSONResponse(
+        {
+            "ok": True,
+            "status": session.status,
+            "qr": "data:image/png;base64," + _b64.b64encode(session.qr_image).decode(),
+        }
+    )
+
+
+@app.get("/api/overwatchstats/qr/status")
+async def ow_qr_web_status(auth: str = "") -> JSONResponse:
+    """查询网页扫码进度；成功后写配置。"""
+    from .. import config as cfg
+
+    session = _web_sessions.get(auth)
+    if session is None:
+        return JSONResponse({"ok": False, "message": "没有进行中的扫码"}, status_code=404)
+    body = {"ok": True, **session.snapshot()}
+    if session.status == "done" and session.ds_token:
+        try:
+            added = cfg.save_dashen_account(session.role_id, session.ds_token, note="扫码登录")
+            body["saved"] = True
+            body["added"] = added
+        except Exception as exc:  # noqa: BLE001 - 写配置失败要告诉页面
+            logger.error(f"[OverwatchStats] 网页扫码结果写入配置失败: {exc}")
+            body["saved"] = False
+            body["message"] = "拿到 token 了，但写入配置失败，请查看 GsCore 日志"
+    return JSONResponse(body)

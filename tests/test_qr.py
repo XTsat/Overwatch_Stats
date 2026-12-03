@@ -130,10 +130,11 @@ def test_only_token_verified_id_is_accepted() -> None:
 
     from owstats.web import qr_login
 
-    src = inspect.getsource(qr_login.start)
-    # 先换 token，拿到 token 后才赋值 role_id
+    # 这段逻辑现在在 resolve_and_fetch_token 里（扫码与密码登录共用）
+    src = inspect.getsource(qr_login.resolve_and_fetch_token)
+    # 先换 token，拿到 token 后才认这个 role_id
     assert "got_token" in src
-    assert src.index("if not got_token") < src.index("session.role_id = confirmed_id")
+    assert src.index("if not got_token") < src.index("confirmed_id = int(")
 
 
 def test_scan_states_are_distinct() -> None:
@@ -204,12 +205,12 @@ def test_token_fetch_runs_on_ds_origin() -> None:
     之前识别角色跳到了 pay.ds.163.com，换 token 仍在那个页面跑，
     结果 evaluate 全部抛异常 → 上游「无响应」。必须回到 DS_HOME 再换 token。
     """
+    import inspect
+
     from owstats.web import qr_login
 
-    src = open(qr_login.__file__, encoding="utf-8").read()
-    start = src.index("def start(")
-    body = src[start:]
-    # 换 token 循环之前必须有回到 DS_HOME 的逻辑
+    body = inspect.getsource(qr_login.resolve_and_fetch_token)
+    # 换 token 循环之前必须回到 DS_HOME 并确认 sig 可用
     assert "page.goto(DS_HOME" in body
     assert "typeof window.sig" in body
     # DS_HOME 就是 ds.163.com 根路径
@@ -228,3 +229,60 @@ def test_browser_uses_stealth_against_headless_detection() -> None:
     src = open(qr_login.__file__, encoding="utf-8").read()
     assert "add_init_script(_STEALTH_JS)" in src
     assert "AutomationControlled" in src
+
+
+def test_pwd_login_reveals_hidden_tab() -> None:
+    """网易把密码登录 tab（a.tab0）默认设成隐藏 0×0，直接点会一直超时。
+
+    必须先用 JS 把它显示出来再 force 点击，否则永远拿不到密码表单。
+    """
+    from owstats.web import pwd_login
+
+    src = open(pwd_login.__file__, encoding="utf-8").read()
+    assert "a.tab0" in src
+    assert "force=True" in src
+    assert "visibility = 'visible'" in src
+
+
+def test_pwd_login_fills_only_visible_inputs() -> None:
+    """页面上同时存在短信/邮箱/密码三套表单，只能填可见的那套。"""
+    from owstats.web import pwd_login
+
+    src = open(pwd_login.__file__, encoding="utf-8").read()
+    assert "offsetParent !== null" in src
+    # 凭据不落盘、不写日志
+    assert "不落盘" in src or "不写日志" in src
+
+
+def test_login_browser_uses_persistent_profile() -> None:
+    """登录浏览器要用持久化配置，而不是每次全新临时实例。
+
+    每次全新实例的指纹和 cookie 都变，风控会当成陌生设备，更容易弹验证码。
+    复用同一 user-data-dir 让浏览器看起来是「同一台设备」——这是降低
+    验证码出现概率的合规做法（真弹出来仍然需要人工过）。
+    """
+    from owstats.web import pwd_login, qr_login
+
+    for mod in (qr_login, pwd_login):
+        src = open(mod.__file__, encoding="utf-8").read()
+        assert "launch_persistent_context" in src
+        assert "profile_dir()" in src
+        assert "browser.close()" not in src
+
+    path = qr_login.profile_dir()
+    assert path.exists()
+    assert path.name == "browser_profile"
+
+
+def test_qr_command_takes_no_role_id_argument() -> None:
+    """扫码已能自动识别 role_id，手动指定参数没有存在意义，已移除。
+
+    保留它反而让人以为「必须知道 role_id 才能扫码」。
+    """
+    from owstats.commands import qr
+
+    src = open(qr.__file__, encoding="utf-8").read()
+    assert "[role_id]" not in src
+    assert "ow扫码 <role_id>" not in src
+    # 调用 start() 时不再传 role_id
+    assert "qr_login.start, str(ev.user_id))" in src

@@ -365,3 +365,47 @@ def test_role_id_saved_without_token(monkeypatch) -> None:
     assert len(accounts) == 1
     assert accounts[0]["token"] == "REAL_TOKEN"
     assert accounts[0]["has_token"] is True
+
+
+def test_page_documents_console_script_method() -> None:
+    """方式二是「你自己登录 + 控制台脚本带回凭据」，不是插件替你登录。
+
+    名称必须如实：之前叫「手机号登录」会让人误以为插件代填，
+    实际是用户在自己浏览器登录后跑脚本。
+    """
+    token = login.create_session("1001")
+    body = asyncio.run(login.ow_login_page(token)).body.decode()
+    assert "自己登录后，用控制台脚本带回凭据" in body
+    assert "不是插件替你登录" in body
+    assert "F12" in body
+    # 旧的不准确名称不该再出现
+    assert "方式二 · 手机号登录" not in body
+
+
+def test_console_script_checks_login_before_anything() -> None:
+    """未登录时脚本应先给出可读提示，而不是让接口返回 410/825 让人困惑。"""
+    script = _console_script()
+    assert "GOD_UUID" in script
+    assert "还没登录" in script
+    # 登录检查必须在签名之前
+    assert script.index("还没登录") < script.index("window.sig")
+
+
+def test_page_has_inline_qr_login() -> None:
+    """扫码也要能直接在网页里完成，不用回群里发指令。"""
+    token = login.create_session("1001")
+    body = asyncio.run(login.ow_login_page(token)).body.decode()
+    assert 'id="qr-go"' in body
+    assert 'id="qr-img"' in body
+    assert "/api/overwatchstats/qr/start" in body
+    assert "/api/overwatchstats/qr/status" in body
+
+
+def test_qr_web_routes_defined() -> None:
+    """路由要在模块里有定义（实际注册由 GsCore 加载时完成）。"""
+    from owstats.web import qr_login
+
+    src = open(qr_login.__file__, encoding="utf-8").read()
+    assert "/api/overwatchstats/qr/start" in src
+    assert "/api/overwatchstats/qr/status" in src
+    assert "@app.post" in src and "@app.get" in src

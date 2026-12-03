@@ -154,7 +154,7 @@ async def _watch(bot: Bot, ev: Event, session: qr_login.QrSession) -> None:
         _diag(f"异常 {type(exc).__name__}: {exc}")
         logger.exception(f"[OverwatchStats] 扫码监听异常: {exc}")
         try:
-            await _push(f"❌ 扫码流程出错：{exc}\n可重发 ow扫码，或发 ow扫码 <role_id> 指定账号", ev=ev)
+            await _push(f"❌ 扫码流程出错：{exc}\n可重发 ow扫码 再试一次", ev=ev)
         except Exception:  # noqa: BLE001 - 连报错都发不出去就只能记日志
             logger.error("[OverwatchStats] 扫码失败提示发送失败")
     finally:
@@ -167,14 +167,11 @@ async def _watch(bot: Bot, ev: Event, session: qr_login.QrSession) -> None:
 
 @sv_ow_qr.on_command(("扫码", "扫码登录"), block=True)
 async def ow_qr_login(bot: Bot, ev: Event):
-    """用法：ow扫码 [role_id]
+    """用法：ow扫码
 
-    role_id 可以完全不填：扫码登录后浏览器已处于登录态，插件会在大神页面
-    上下文里自动识别（充值中心接口 → 本地缓存兜底）。识别不到才提示手填。
+    role_id 完全不用填：扫码登录后浏览器已处于登录态，插件会在大神页面
+    上下文里自动识别（充值中心接口 → 本地缓存兜底）。
     """
-    from ..args import parse_int, tokenize
-
-    role_id = next((v for v in (parse_int(t) for t in tokenize(ev.text)) if v is not None), 0)
     key = _key(ev)
     # 同一用户重复发起：取消上一次
     old = _sessions.get(key)
@@ -185,7 +182,7 @@ async def ow_qr_login(bot: Bot, ev: Event):
         task.cancel()
 
     try:
-        session = await asyncio.to_thread(qr_login.start, str(ev.user_id), role_id or 0)
+        session = await asyncio.to_thread(qr_login.start, str(ev.user_id))
     except qr_login.LoginUnavailable as exc:
         await send_text(bot, ev, f"❌ {exc}")
         return
@@ -196,13 +193,11 @@ async def ow_qr_login(bot: Bot, ev: Event):
 
     _sessions[key] = session
     await send_image(bot, ev, session.qr_image)
-    hint = f"（已指定 role_id：{role_id}）" if role_id else "（未指定 role_id，登录后我会自动识别）"
     await send_text(
         bot,
         ev,
-        f"📱 用**大神 App** 扫码登录 {hint}\n"
-        "扫完不用再发指令，我会自动把 token 写进配置。\n"
-        "如果自动识别不到 role_id，再发 ow扫码 <role_id> 补一次即可。",
+        "📱 用**大神 App** 扫码登录\n"
+        "扫完不用再发指令：插件会自动识别 role_id、换 token 并写进配置。",
     )
     _diag(f"命令即将返回，创建监听任务 status={session.status} qr={len(session.qr_image)}B")
     task = asyncio.create_task(_watch(bot, ev, session))

@@ -92,6 +92,22 @@ _CONSOLE_SCRIPT = """(async () => {
     console.log("%c[守望先锋] " + t, "color:#f99e1a;font-weight:bold");
   };
 
+  // ── 0) 先确认已登录 ──
+  // 手机号登录（短信 / 邮箱密码 / 扫码）都在 ds.163.com 上完成，登录成功后
+  // cookie 里才会有 GOD_UUID。未登录就跑，后面所有接口只会回 410/825，
+  // 白白让人以为「脚本坏了」。
+  {
+    const ck = (n) => (document.cookie.split("; ").find(c => c.startsWith(n + "=")) || "")
+      .split("=").slice(1).join("=");
+    if (!ck("GOD_UUID")) {
+      say("❌ 还没登录。请先在本页点「登录」完成登录"
+          + "（短信登录：手机号 + 验证码，滑块需要你手动拖），"
+          + "登录成功后再重新运行这段脚本。");
+      return;
+    }
+    say("已登录，开始识别 role_id…");
+  }
+
   // ── 1) 自动识别 role_id：多接口 × 多字段 × 多结构，逐个试 ──
   // 这些接口都要求登录态，且只对 *.ds.163.com 放行 CORS，所以必须在本页跑。
   // 不同账号/版本返回的结构不一样，所以不赌单一字段，统一做深度遍历找 role_id。
@@ -273,24 +289,41 @@ _LOGIN_HTML = """<!doctype html>
   <h1>守望先锋数据 · 获取大神凭据</h1>
   <div class="sub">链接限时、只能提交一次。推荐直接用扫码，本页是备选。</div>
 
-  <div class="card">
-    <strong>方式一 · 扫码（推荐，不用打开本页）</strong>
-    <div class="sub" style="margin-top:6px">回群里发 <code>ow扫码</code>，用大神 App 扫一下，
-      插件会自动识别 role_id 并写回配置。</div>
+  <div class="card step">
+    <div class="num">1</div>
+    <div style="flex:1">
+      <strong>方式一 · 扫码登录（推荐）</strong>
+      <div class="sub" style="margin:6px 0 10px">
+        用<b>大神 App</b> 扫下面的码，在手机上点「确认登录」即可。
+        插件会自动识别 role_id 并换 token 写回配置，不用填任何东西。
+      </div>
+      <div class="row">
+        <button id="qr-go">获取二维码</button>
+        <span id="qr-tip" class="sub"></span>
+      </div>
+      <div id="qr-wrap" style="display:none;margin-top:14px;text-align:center">
+        <img id="qr-img" style="width:220px;height:220px;border-radius:8px;background:#fff;padding:8px">
+      </div>
+      <div id="qr-out" class="out"></div>
+    </div>
   </div>
 
   <div class="card step">
     <div class="num">2</div>
     <div style="flex:1">
-      <strong>方式二 · 在大神页面跑脚本，把结果粘回这里</strong>
+      <strong>方式二 · 自己登录后，用控制台脚本带回凭据</strong>
       <div class="sub" style="margin:6px 0 10px">
-        签名模块只存在于大神站点，所以脚本必须在大神页面里跑；跑完它会把结果复制到剪贴板。
+        不是插件替你登录：你在自己的浏览器里完成登录（短信、邮箱密码、扫码都行，
+        滑块自己拖），然后在 <code>F12</code> 控制台跑下面这段脚本，
+        由脚本把 role_id 和 token 带回本页。
       </div>
       <div class="tip">
-        1. 新标签页打开 <a href="https://ds.163.com/" target="_blank" rel="noreferrer">ds.163.com</a> 并确认已登录<br>
-        2. 按 <code>F12</code> → <code>Console</code>（控制台）<br>
-        3. 复制下面全部代码，粘贴进控制台回车<br>
-        4. 等它提示「✅ 结果已复制」，回到本页粘贴到下面的框里
+        1. 新标签页打开 <a href="https://ds.163.com/" target="_blank" rel="noreferrer">ds.163.com</a><br>
+        2. 点「登录」→ 选 <strong>短信登录</strong>（手机号 + 验证码）或邮箱密码、扫码，
+           按页面提示完成登录（滑块需要你手动拖）<br>
+        3. 确认页面右上角已是你的账号<br>
+        4. 按 <code>F12</code> → <code>Console</code>，复制下面全部代码粘贴回车<br>
+        5. 等它提示「✅ 结果已复制」，回到本页粘贴到下面的框里
       </div>
       <pre id="script">__SCRIPT__</pre>
       <div class="row">
@@ -308,8 +341,43 @@ _LOGIN_HTML = """<!doctype html>
     </div>
   </div>
 
+  <div class="card step">
+    <div class="num">3</div>
+    <div style="flex:1">
+      <strong>方式三 · 手机号 + 密码（插件代你登录）</strong>
+      <div class="sub" style="margin:6px 0 10px">
+        填手机号和密码，插件在服务端浏览器里替你登录，成功后自动取 role_id 和 token。
+        密码只在本次登录用一次，不保存、不写日志。
+      </div>
+      <div class="tip">
+        如果网易弹出<strong>滑块</strong>验证，插件无法自动通过——那就改用方式一（扫码）
+        或方式二（你自己登录后跑脚本带回）。弹<strong>图片验证码</strong>时会把图片显示在下面，你填一下即可。
+      </div>
+      <label class="sub" style="display:block;margin-top:14px">手机号（或网易邮箱）</label>
+      <input id="pwd-account" type="text" autocomplete="username"
+             style="width:100%;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:transparent;color:inherit">
+      <label class="sub" style="display:block;margin-top:10px">密码</label>
+      <input id="pwd-pass" type="password" autocomplete="current-password"
+             style="width:100%;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:transparent;color:inherit">
+      <div class="row">
+        <button id="pwd-go">登录并获取</button>
+        <span id="pwd-tip" class="sub"></span>
+      </div>
+      <div id="pwd-cap-wrap" style="display:none;margin-top:12px">
+        <div class="sub">请输入图中的验证码：</div>
+        <img id="pwd-cap" style="margin:8px 0;border-radius:6px;max-width:100%">
+        <div class="row">
+          <input id="pwd-cap-code" type="text" placeholder="验证码"
+                 style="padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:transparent;color:inherit">
+          <button id="pwd-cap-go">提交验证码</button>
+        </div>
+      </div>
+      <div id="pwd-out" class="out"></div>
+    </div>
+  </div>
+
   <div class="card">
-    <strong>方式三 · 手动填</strong>
+    <strong>方式四 · 手动填</strong>
     <div class="sub" style="margin-top:6px">
       网页控制台 → 插件配置 → OverwatchStats → 「大神账号」直接填 role_id 与 token。
       role_id 取法：充值中心 → 守望先锋 → <code>F12</code> → <code>Network</code> → 搜 <code>&amp;role_id</code>。
@@ -364,6 +432,157 @@ document.getElementById('paste').addEventListener('click', async () => {
   } catch (e) {
     box.focus();
     out('浏览器不允许读剪贴板（非 HTTPS），请手动 Ctrl+V 粘贴到框里。', 'err');
+  }
+});
+
+// ── 方式一：网页内扫码 ──
+const qrOut = (t, cls) => {
+  const el = document.getElementById('qr-out');
+  el.textContent = t;
+  el.className = 'out ' + (cls || '');
+};
+let qrTimer = null;
+
+function stopQrPoll() {
+  if (qrTimer) { clearInterval(qrTimer); qrTimer = null; }
+}
+
+async function pollQr() {
+  try {
+    const r = await fetch('/api/overwatchstats/qr/status?auth=' + encodeURIComponent(AUTH));
+    const j = await r.json();
+    if (!j.ok) { stopQrPoll(); qrOut('❌ ' + (j.message || '状态查询失败'), 'err'); return; }
+    if (j.status === 'scanned') {
+      qrOut('📱 已扫码，请在手机上点「确认登录」');
+      return;
+    }
+    if (j.status === 'done') {
+      stopQrPoll();
+      document.getElementById('qr-wrap').style.display = 'none';
+      qrOut(j.saved === false
+        ? '❌ ' + (j.message || '拿到 token 但写入配置失败')
+        : '✅ 登录成功！role_id ' + j.role_id + ' 与 token 已写入配置，可以回群里查战绩了。', 'ok');
+      return;
+    }
+    if (j.status === 'failed' || j.status === 'expired') {
+      stopQrPoll();
+      qrOut('❌ ' + (j.message || '扫码失败'), 'err');
+      return;
+    }
+    qrOut('⏳ ' + (j.message || '等待扫码…'));
+  } catch (e) {
+    stopQrPoll();
+    qrOut('❌ 状态查询失败：' + e, 'err');
+  }
+}
+
+document.getElementById('qr-go').addEventListener('click', async () => {
+  const tip = document.getElementById('qr-tip');
+  stopQrPoll();
+  tip.textContent = '正在生成二维码…';
+  qrOut('');
+  try {
+    const r = await fetch('/api/overwatchstats/qr/start', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({auth: AUTH}),
+    });
+    const j = await r.json();
+    if (!j.ok) { tip.textContent = ''; qrOut('❌ ' + (j.message || '生成失败'), 'err'); return; }
+    document.getElementById('qr-img').src = j.qr;
+    document.getElementById('qr-wrap').style.display = 'block';
+    tip.textContent = '二维码约 3 分钟内有效';
+    qrOut('⏳ 等待扫码…');
+    qrTimer = setInterval(pollQr, 2000);
+  } catch (e) {
+    tip.textContent = '';
+    qrOut('❌ 生成失败：' + e, 'err');
+  }
+});
+
+// ── 方式三：密码登录 ──
+const pwdOut = (t, cls) => {
+  const el = document.getElementById('pwd-out');
+  el.textContent = t;
+  el.className = 'out ' + (cls || '');
+};
+let pwdTimer = null;
+
+function stopPwdPoll() {
+  if (pwdTimer) { clearInterval(pwdTimer); pwdTimer = null; }
+}
+
+async function pollPwd() {
+  try {
+    const r = await fetch('/api/overwatchstats/pwd/status?auth=' + encodeURIComponent(AUTH));
+    const j = await r.json();
+    if (!j.ok) { stopPwdPoll(); pwdOut('❌ ' + (j.message || '状态查询失败'), 'err'); return; }
+    if (j.status === 'need_captcha') {
+      stopPwdPoll();
+      document.getElementById('pwd-cap').src = j.captcha || '';
+      document.getElementById('pwd-cap-wrap').style.display = 'block';
+      pwdOut('网易要求输入图片验证码，填好后点「提交验证码」。');
+      return;
+    }
+    if (j.status === 'done') {
+      stopPwdPoll();
+      document.getElementById('pwd-cap-wrap').style.display = 'none';
+      pwdOut(j.saved === false
+        ? '❌ ' + (j.message || '拿到 token 但写入配置失败')
+        : '✅ 登录成功！role_id ' + j.role_id + ' 与 token 已写入配置，可以回群里查战绩了。', 'ok');
+      return;
+    }
+    if (j.status === 'failed' || j.status === 'expired') {
+      stopPwdPoll();
+      document.getElementById('pwd-cap-wrap').style.display = 'none';
+      pwdOut('❌ ' + (j.message || '登录失败'), 'err');
+      return;
+    }
+    pwdOut('⏳ ' + (j.message || '处理中…'));
+  } catch (e) {
+    stopPwdPoll();
+    pwdOut('❌ 状态查询失败：' + e, 'err');
+  }
+}
+
+document.getElementById('pwd-go').addEventListener('click', async () => {
+  const account = document.getElementById('pwd-account').value.trim();
+  const password = document.getElementById('pwd-pass').value;
+  if (!account || !password) { pwdOut('请先填手机号和密码。', 'err'); return; }
+  document.getElementById('pwd-cap-wrap').style.display = 'none';
+  pwdOut('⏳ 正在登录…');
+  try {
+    const r = await fetch('/api/overwatchstats/pwd/start', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({auth: AUTH, account, password}),
+    });
+    const j = await r.json();
+    if (!j.ok) { pwdOut('❌ ' + (j.message || '启动失败'), 'err'); return; }
+    stopPwdPoll();
+    pwdTimer = setInterval(pollPwd, 2000);
+    pollPwd();
+  } catch (e) {
+    pwdOut('❌ 启动失败：' + e, 'err');
+  }
+});
+
+document.getElementById('pwd-cap-go').addEventListener('click', async () => {
+  const code = document.getElementById('pwd-cap-code').value.trim();
+  if (!code) { pwdOut('请填验证码。', 'err'); return; }
+  try {
+    const r = await fetch('/api/overwatchstats/pwd/captcha', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({auth: AUTH, code}),
+    });
+    const j = await r.json();
+    if (!j.ok) { pwdOut('❌ ' + (j.message || '提交失败'), 'err'); return; }
+    document.getElementById('pwd-cap-wrap').style.display = 'none';
+    pwdOut('⏳ 已提交验证码，继续登录…');
+    if (!pwdTimer) pwdTimer = setInterval(pollPwd, 2000);
+  } catch (e) {
+    pwdOut('❌ 提交失败：' + e, 'err');
   }
 });
 
