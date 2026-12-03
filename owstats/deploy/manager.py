@@ -504,7 +504,8 @@ class DeployManager:
 
                 # 4. 创建/复用 venv
                 logs.append("[4/6] 准备虚拟环境...")
-                ok, msg = await venv_ops.create(self._venv_dir)
+                base_python = str(self._config.get("backend_python", "") or "").strip() or None
+                ok, msg = await venv_ops.create(self._venv_dir, base_python)
                 if not ok:
                     self._set_state(STATE_FAILED, msg)
                     return DeployResult(False, msg, logs, time.time() - start_time)

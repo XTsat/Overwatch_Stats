@@ -6,6 +6,7 @@ GsCore 的 ``Bot.send`` 支持 str / bytes / ``MessageSegment`` / Path，
 
 from __future__ import annotations
 
+import base64
 import io
 
 from gsuid_core.bot import Bot
@@ -40,9 +41,13 @@ async def send_image(bot: Bot, ev: Event, data: bytes, at_sender: bool = False) 
             await send_text(bot, ev, f"❌ 图片体积过大（{len(data) // 1024} KB），已超过当前上限 {limit_kb} KB")
             return False
         data = compressed
+    # 部分适配器只认 base64:// 形式，配置成那样时按需转换
+    payload: object = f"base64://{base64.b64encode(data).decode()}" if bool(
+        cfg.get_config("send_as_base64")
+    ) else data
     try:
         await bot.send(
-            MessageSegment.image(data),
+            MessageSegment.image(payload),
             at_sender=at_sender or bool(cfg.get_config("reply_at_sender")),
         )
     except Exception as exc:  # noqa: BLE001

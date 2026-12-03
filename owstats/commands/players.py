@@ -10,6 +10,7 @@ from gsuid_core.logger import logger
 from gsuid_core.models import Event
 from gsuid_core.sv import SV
 
+from .. import ai_limit
 from .. import config as cfg
 from ..args import extract_keywords, is_bnet, normalize_bnet, parse_int, tokenize
 from ..backend import resolve_backend_url
@@ -131,11 +132,17 @@ async def _match_detail(
         return
     if not hero:
         hero = _get_hero(ev)
-    allow_analyze = (
+    want_analyze = (
         analyze
         if analyze is not None
         else bool(cfg.get_config("ai_review_auto_enabled")) or user_is_privileged(ev)
     )
+    # 锐评消耗模型额度：按用户限次，用完了这次就只出图（管理员与白名单豁免）
+    allow_analyze = want_analyze
+    if want_analyze and not user_is_privileged(ev):
+        allow_analyze, used, limit = ai_limit.check_and_consume(ev)
+        if not allow_analyze:
+            await send_text(bot, ev, f"ℹ️ 今日 AI 锐评次数已用完（{used}/{limit}），本次只出图不点评")
     payload: dict[str, Any] = {
         "bnet_id": target,
         "index": str(index),
