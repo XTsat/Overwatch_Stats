@@ -26,20 +26,6 @@ _watchers: dict[str, asyncio.Task] = {}
 POLL_INTERVAL = 2.0
 
 
-_DIAG = "/tmp/ow_qr_trace.log"
-
-
-def _diag(msg: str) -> None:
-    """临时诊断：直接写文件，绕过可能被清理的日志上下文。"""
-    import time as _t
-
-    try:
-        with open(_DIAG, "a", encoding="utf-8") as f:
-            f.write(f"{_t.strftime('%H:%M:%S')} {msg}\n")
-    except OSError:
-        pass
-
-
 def _key(ev: Event) -> str:
     return f"{ev.bot_id}:{ev.user_id}"
 
@@ -54,11 +40,9 @@ def _hold_task(bot: Bot, task: "asyncio.Task[None]") -> None:
         add_bg = getattr(holder, "_add_bg_task", None)
         if callable(add_bg):
             add_bg(task)
-            _diag("任务已交给框架 bg_tasks 持有")
             return
     _FALLBACK_TASKS.add(task)
     task.add_done_callback(_FALLBACK_TASKS.discard)
-    _diag("框架无 bg_tasks，改用模块级兜底集合")
 
 
 _FALLBACK_TASKS: set["asyncio.Task[None]"] = set()
@@ -107,12 +91,10 @@ async def _watch(bot: Bot, ev: Event, session: qr_login.QrSession) -> None:
     """
     key = _key(ev)
     last_rank = -1
-    _diag(f"_watch 启动 key={key} status={getattr(session, 'status', '?')}")
     try:
         while not session.finished:
             await asyncio.sleep(POLL_INTERVAL)
             status = getattr(session, "status", "")
-            _diag(f"轮询 status={status}")
             # 每个中间态变化都推送一次，让用户知道流程走到哪了。
             # 用「阶段推进」而不是「状态相等」判断：扫码与确认若发生在同一个
             # 轮询窗口内，status 会直接从 waiting 跳到 processing，
@@ -166,14 +148,12 @@ async def _watch(bot: Bot, ev: Event, session: qr_login.QrSession) -> None:
         logger.debug("[OverwatchStats] 扫码监听任务被取消")
         raise
     except Exception as exc:  # noqa: BLE001 - 后台任务不能静默死掉
-        _diag(f"异常 {type(exc).__name__}: {exc}")
         logger.exception(f"[OverwatchStats] 扫码监听异常: {exc}")
         try:
             await _push(f"❌ 扫码流程出错：{exc}\n可重发 ow扫码 再试一次", ev=ev)
         except Exception:  # noqa: BLE001 - 连报错都发不出去就只能记日志
             logger.error("[OverwatchStats] 扫码失败提示发送失败")
     finally:
-        _diag(f"_watch 结束 status={getattr(session, 'status', '?')}")
         # 会话已终结：从登记表摘掉，避免 _sessions/_watchers 越积越多
         if _sessions.get(key) is session:
             _sessions.pop(key, None)
@@ -216,7 +196,6 @@ async def ow_qr_login(bot: Bot, ev: Event):
         "📱 用**大神 App** 扫码登录\n"
         "扫完不用再发指令：插件会自动识别 role_id、换 token 并记到**你自己的**账号下。",
     )
-    _diag(f"命令即将返回，创建监听任务 status={session.status} qr={len(session.qr_image)}B")
     task = asyncio.create_task(_watch(bot, ev, session))
     _watchers[key] = task
     _hold_task(bot, task)
