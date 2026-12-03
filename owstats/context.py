@@ -11,7 +11,7 @@ from gsuid_core.bot import Bot
 from gsuid_core.logger import logger
 from gsuid_core.models import Event
 
-from . import binding as bind_db
+from . import accounts as acc_db
 from . import config as cfg
 from . import violation
 from .backend import request_image
@@ -56,11 +56,11 @@ async def resolve_target(
         # 纯数字视为「查第 N 个」这类玩法由各命令自己处理，这里不接管
         return None, None
     if allow_at and ev.at:
-        target = await bind_db.get_bound_bnet(str(ev.at), ev.bot_id)
+        target = await acc_db.get_current_bnet(str(ev.at), ev.bot_id)
         if target:
             return target, None
         return None, "❌ 你 @ 的这位还没有绑定战网 ID，让他先发送「ow 绑定 昵称#数字」"
-    own = await bind_db.get_bound_bnet(ev.user_id, ev.bot_id)
+    own = await acc_db.get_current_bnet(ev.user_id, ev.bot_id)
     if own:
         return own, None
     return None, "❌ 你还没有绑定战网 ID，请先发送「ow 绑定 昵称#12345」"

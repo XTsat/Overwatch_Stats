@@ -29,7 +29,7 @@
 
 本项目的 scope 词表（取 `owstats/` 下的模块名，或功能域）：
 
-`config`、`const`、`backend`、`deploy`、`commands`、`context`、`reply`、`args`、`db`（binding / dashen / schema / admin_models）、`web`、`ai`、`help`、`docs`、`deps`
+`config`、`const`、`backend`、`deploy`、`commands`、`context`、`reply`、`args`、`db`（accounts / schema / migrate / admin_models）、`web`、`ai`、`help`、`docs`、`deps`
 
 - 全项目同性质、无明确模块的改动**省略 scope**，不硬凑。
 - 禁止 `misc`、`update`、`all`、`various` 这类无信息量的 scope；不要把文件名当 scope（写 `backend` 而不是 `client.py`）。

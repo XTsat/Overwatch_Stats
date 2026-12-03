@@ -13,23 +13,13 @@ from __future__ import annotations
 
 from gsuid_core.webconsole.mount_app import GsAdminModel, PageSchema, site
 
-from .binding import OverwatchBind
-from .dashen import OverwatchDashen
+from .accounts import OverwatchAccount
 
 
 @site.register_admin
-class OverwatchBindAdmin(GsAdminModel):
-    """战网 ID 绑定表（用户 ↔ 昵称#12345）。"""
+class OverwatchAccountAdmin(GsAdminModel):
+    """账号表：一行 = 战网 ID + 挂在它上面的大神 role_id / token。"""
 
     pk_name = "id"
-    page_schema = PageSchema(label="战网绑定", icon="fa fa-link")  # type: ignore - icon 未在宿主类型里声明
-    model = OverwatchBind
-
-
-@site.register_admin
-class OverwatchDashenAdmin(GsAdminModel):
-    """用户级大神凭据（一人一条：role_id + token）。"""
-
-    pk_name = "id"
-    page_schema = PageSchema(label="大神账号", icon="fa fa-key")  # type: ignore - 同上，宿主类型缺 icon 字段
-    model = OverwatchDashen
+    page_schema = PageSchema(label="账号", icon="fa fa-id-card")  # type: ignore - 宿主类型未声明 icon
+    model = OverwatchAccount

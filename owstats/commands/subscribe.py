@@ -17,7 +17,7 @@ from gsuid_core.segment import MessageSegment
 from gsuid_core.subscribe import gs_subscribe
 from gsuid_core.sv import SV
 
-from .. import binding as bind_db
+from .. import accounts as acc_db
 from .. import config as cfg
 from ..backend import request_image
 from ..reply import send_text
@@ -30,7 +30,7 @@ TASK_NAME = "ow今日战绩"
 @sv_ow_sub.on_command("订阅", block=True)
 async def ow_subscribe(bot: Bot, ev: Event):
     """订阅每天推送自己的今日战绩。"""
-    bnet = await bind_db.get_bound_bnet(ev.user_id, ev.bot_id)
+    bnet = await acc_db.get_current_bnet(ev.user_id, ev.bot_id)
     if not bnet:
         await send_text(bot, ev, "❌ 先绑定战网 ID 再订阅：ow绑定 昵称#12345")
         return

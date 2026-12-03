@@ -149,7 +149,7 @@ class _BindBase:
         super().__init_subclass__()
 
 
-_module("gsuid_core.utils.database.base_models", Bind=_BindBase)
+_module("gsuid_core.utils.database.base_models", Bind=_BindBase, BaseModel=_BindBase)
 _module("gsuid_core.utils.plugins_config")
 _module("gsuid_core.utils.plugins_config.gs_config", StringConfig=_Any)
 _module(
@@ -235,6 +235,13 @@ def fake_table(monkeypatch):
                     setattr(row, key, value)
             return 0
 
+        async def _update_data_by_xx(by, **data):
+            for row in rows:
+                if all(getattr(row, key, None) == value for key, value in by.items()):
+                    for key, value in data.items():
+                        setattr(row, key, value)
+            return 0
+
         async def _delete_row(**data):
             before = len(rows)
             rows[:] = [row for row in rows if not _match(row, data)]
@@ -247,6 +254,7 @@ def fake_table(monkeypatch):
             ("select_rows", _select_rows),
             ("insert_data", _insert_data),
             ("update_data_by_uid", _update_data_by_uid),
+            ("update_data_by_xx", _update_data_by_xx),
             ("delete_row", _delete_row),
             ("get_all_data", _get_all_data),
         ):

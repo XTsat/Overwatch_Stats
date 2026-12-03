@@ -20,14 +20,14 @@ class _Request:
 @pytest.fixture(autouse=True)
 def _reset_sessions(monkeypatch):
     """凭据现在写进数据库（一人一条），这里把落库函数换成记录器。"""
-    from owstats import pool
+    from owstats import accounts, pool
 
     login._sessions.clear()
     saved: list[tuple] = []
 
     async def _fake_persist(user_id, bot_id, role_id, token="", note=""):
         saved.append((user_id, bot_id, role_id, token, note))
-        return True
+        return accounts.LoginSave(created=True, bnet_id="甲#1234")
 
     monkeypatch.setattr(pool, "persist_login", _fake_persist)
     yield saved

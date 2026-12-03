@@ -64,8 +64,10 @@ async def ow_today(bot: Bot, ev: Event):
 - 关键词无序、可省略、可混用（`快速` / `竞技` / `青铜`…`英杰` / `锐评开`…），映射表在 `args.KEYWORD_MAP`；新增关键词加表，不在命令里写 `if "快速" in text`。
 - 「查谁」只有一条路径：`context.resolve_target(ev, arg)`，优先级 `显式战网 ID > @某人 > 自己绑定`；不带 ID 就查自己。
   一人可绑多个战网 ID 时，「自己」指**当前账号**（`is_default` 那条），切换走 `ow账号 序号`。
-- 多账号表（`overwatchbind` / `overwatchdashen`）的序号一律按「`is_default` 在前、其次 `id` 升序」生成，
-  列表与切换用同一套顺序，否则用户按列表说的序号会切错号。
+- 账号表（`overwatchaccount`）的序号一律按 **`id`（插入顺序）** 生成，且与「谁是当前账号」无关：
+  默认标记一变就把列表重排，用户照着列表发的序号就会指向别人。
+- **一行 = 一个账号**（战网 + 它的 role_id/token）。切换只按账号走，赛季自然跟着切；
+  不要在指令层再单独维护一份「当前大神」，也不要用 `update_data(user_id, bot_id, ...)`（会改到该用户所有行）。
 - 账号类操作归 `commands/account.py`（`ow账号`）；`ow绑定` / `ow解绑` / `ow我的` 仍在 `commands/bind.py`。
 - 请求与出图走 `context.render(...)`（含进度提示、超时、错误文案、群级开关）；**命令里禁止直接 `httpx`**。
 - 纯文本回复走 `reply.send_text`，图片走 `reply.send_image`，不要直接 `bot.send`（会绕过 @ 开关与体积保护）。

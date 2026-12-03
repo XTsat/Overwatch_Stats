@@ -9,8 +9,7 @@
 
 | 数据 | 存哪 | 理由 |
 |---|---|---|
-| 用户 ↔ 战网 ID 绑定 | `GsData.db` 的 `overwatchbind` | 跨平台、跨 Bot 天然隔离；一人可多条，`is_default` 标当前账号 |
-| 用户 ↔ 大神凭据（role_id + token） | `GsData.db` 的 `overwatchdashen` | 一人可多条（一个人可能有多个网易账号），`is_default` 标当前账号 |
+| 用户账号（战网 + 大神凭据） | `GsData.db` 的 `overwatchaccount` | **一行 = 一个账号**：`uid` 战网 ID、`role_id` / `token` 大神凭据、`is_default` 当前账号 |
 | 群级偏好（进度提示、回复 @） | `data/OverwatchStats/group_config.json` | 量小、读写频繁、管理员可直接看 |
 | 锐评每日计数 | `data/OverwatchStats/ai_review_usage.json` | 按天滚动，丢了不影响正确性 |
 | 部署状态 | `data/OverwatchStats/backend_state.json` | 排障用，随部署重写 |
@@ -19,26 +18,29 @@
 
 插件配置里**禁止**存用户级数据：配置全局只有一份，谁写谁覆盖（这正是大神凭据从配置搬进数据库的原因）。
 
-## 2. 表模型：继承 `Bind`，加 `extend_existing`
+## 2. 表模型：继承 `BaseModel`（不是 `Bind`），加 `extend_existing`
 
 ```python
 from typing import Any, Dict, Optional
-from gsuid_core.utils.database.base_models import Bind
+from gsuid_core.utils.database.base_models import BaseModel
 from sqlmodel import Field
 
 
-class OverwatchDashen(Bind, table=True):
+class OverwatchAccount(BaseModel, table=True):
     __table_args__: Dict[str, Any] = {"extend_existing": True}
 
-    uid: Optional[str] = Field("", title="大神role_id")
+    uid: Optional[str] = Field("", title="战网ID")
+    role_id: Optional[str] = Field("", title="大神role_id")
     token: Optional[str] = Field("", title="大神token")
     note: Optional[str] = Field("", title="备注")
+    is_default: Optional[int] = Field(0, title="是否当前账号")
 ```
 
 三条必须遵守：
 
 - **`__table_args__ = {"extend_existing": True}`**：插件热重载会**重新 import 本模块**，没有这行 sqlalchemy 抛 `Table 'x' is already defined`，整个插件 import 失败（指令与路由一起消失，现象是「插件没了」）。
-- **继承 `Bind`**：它自带 `user_id` / `bot_id` 等列与 `select_data` / `insert_data` / `update_data` / `delete_data`，天然多平台多 Bot 隔离。业务语义列（战网 ID、role_id）复用它的 `uid` 列，额外列自己加。
+- **继承 `BaseModel`**：自带 `user_id` / `bot_id` 列与 `select_rows` / `insert_data` / `update_data_by_xx` / `delete_row` 等基类方法，天然多平台多 Bot 隔离；业务语义列复用 `uid`。
+  **不要用 `Bind`**：它只是 `BaseModel` + 一个 `group_id`，那是给「按群绑定」的插件用的（同一个 QQ 在不同群绑不同号）。本插件的账号属于**人**、跨群通用，留这一列只会让管理页多一列空白并误导使用者。历史库上残留的 `group_id` 由 `migrate.prune_unused_columns()` 启动时删掉。
 - **新列一律可空**（`Optional[...] = Field(None)` 或默认值）：老表里已有数据，补列时带 `NOT NULL` 会直接失败。
 
 已发布的列**不改名、不改类型**：Core 不会替你做数据迁移，改名等于把老用户数据留在旧列里静默失效。
@@ -83,11 +85,16 @@ class OverwatchDashenAdmin(GsAdminModel):
 ## 5. 查询写法
 
 - 一律 `await` 基类方法（`select_data` / `insert_data` / `update_data` / `delete_data`），不自己拼 SQL、不开 session。
-- 一人多条的表（`overwatchbind` / `overwatchdashen`）：读全部用 `select_rows(user_id=..., bot_id=...)`，
-  排序固定为「`is_default` 在前、其次 `id` 升序」，指令里的序号就按这个顺序；当前账号 = 排序后的第一条。
-- 改单行**必须**用 `update_data_by_uid(uid, bot_id, **data)` 或 `delete_row(**data)`；
+- 账号表（`overwatchaccount`）一人多行：读全部用 `select_rows(user_id=..., bot_id=...)`，
+  排序**只按 `id`（插入顺序）**——不能把默认那条提到最前，否则切一次账号列表顺序就变了，
+  `ow账号 2` 前后指向的就不是同一个账号。当前账号靠 `is_default` 找，不靠位置。
+- **一行 = 一个账号**：`uid` 是战网 ID、`role_id`/`token` 是挂在它上面的大神凭据。
+  `ow赛季` 直接读当前账号这一行，不需要 join，也不存在「战网和大神对不上」。
+- 改单行**必须**按主键（`update_data_by_xx({"id": row_id}, **data)`）或 `delete_row(**data)`；
   ⚠️ `update_data(user_id, bot_id, **data)` 会更新该用户的**全部行**，多行表里用它等于数据事故。
-- 跨 ORM 边界时转成 `@dataclass(frozen=True)` 快照（见 `DashenCredential`），不要把 row 对象传到别的层。
+- 跨 ORM 边界时转成 `@dataclass(frozen=True)` 快照（见 `accounts.Account`），不要把 row 对象传到别的层。
+- 旧的两张表（`overwatchbind` / `overwatchdashen`）在插件启动时由 `migrate.merge_legacy_accounts()`
+  合并进账号表（幂等；新表非空就跳过），之后代码不再读写它们。
 - 数据库异常要兜住：读失败记 `warning` 并当「没有数据」处理还是当「查询失败」处理，取决于是不是会导致误判（例：`_check_uid_belongs` 失败按「不通过」处理，宁可拒绝）。
 
 ## 6. 反例

@@ -47,7 +47,7 @@ async def login_page(token: str) -> HTMLResponse: ...
 | 网页 | `ow登录` | 用户的浏览器 | 走 §2 的一次性链接；适合扫码不可用时 |
 | 手动 | 登录页内表单 | 无 | 用户自己填 role_id + token，同样落到自己的记录里 |
 
-三条路的终点只有一个：写入 `overwatchdashen` 表（见 [`database.md`](database.md)），随后由 `pool.py` 决定要不要让后端账号池立即生效。**新增登录方式时复用同一条写入路径**，不要另开一套存储。
+三条路的终点只有一个：写入账号表的**当前账号**那一行（`overwatchaccount`，见 [`database.md`](database.md)），随后由 `pool.py` 决定要不要让后端账号池立即生效。**新增登录方式时复用同一条写入路径**，不要另开一套存储。
 
 ## 4. 管理页与图标
 

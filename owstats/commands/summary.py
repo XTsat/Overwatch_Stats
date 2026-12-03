@@ -6,7 +6,7 @@ from gsuid_core.bot import Bot
 from gsuid_core.models import Event
 from gsuid_core.sv import SV
 
-from .. import dashen
+from .. import accounts as acc_db
 from ..args import parse_int, tokenize
 from ..context import maintenance_message, render, resolve_target
 from ..reply import send_text
@@ -55,42 +55,50 @@ async def ow_week(bot: Bot, ev: Event):
 
 @sv_ow_summary.on_command("赛季", block=True)
 async def ow_season(bot: Bot, ev: Event):
-    """赛季总结长图：上游要求直接传 token + role_id，用**提问者自己的**凭据。
+    """赛季总结长图：上游要求直接传 token + role_id，用**当前账号**的凭据。
 
-    为什么不按战网 ID 查：赛季报告接口收的是 role_id（大神侧角色 ID），
-    一个 role_id 就是一个守望账号。以前从插件配置里取 ``accounts[0]``，
-    于是不管谁问都查第一个人的赛季；现在按 (user_id, bot_id) 取各自那条，
-    没登录过的人直接拦下。
+    账号 = 战网 + 挂在它上面的大神凭据（`overwatchdashen` 已并入账号表），
+    所以切账号就等于切赛季，不会出现「战网是 A、赛季查 B」的错位。
     """
     blocked = maintenance_message(ev)
     if blocked:
         await send_text(bot, ev, blocked)
         return
-    credential = await dashen.get_credential(str(ev.user_id), ev.bot_id)
-    if credential is None:
+
+    account = await acc_db.get_current(str(ev.user_id), ev.bot_id)
+    if account is None:
         await send_text(
             bot,
             ev,
-            "❌ 赛季总结要用你自己的大神账号，你还没有登录过。\n"
-            "发「ow扫码」用大神 App 扫一下即可（会自动识别 role_id）。",
+            "❌ 你还没有账号：\n1. 发「ow绑定 昵称#12345」\n2. 发「ow扫码」登录大神（会挂到这个账号上）",
         )
         return
-    if credential.role_id <= 0:
-        await send_text(bot, ev, "❌ 你的大神记录里没有可用的 role_id，请重新发「ow扫码」登录。")
+    if not account.bnet_id:
+        await send_text(
+            bot,
+            ev,
+            "❌ 这个账号还没绑定战网 ID。\n发「ow绑定 昵称#12345」，会补到这条账号上。",
+        )
         return
-    if not credential.has_token:
-        others = [
-            (index, item)
-            for index, item in enumerate(await dashen.list_credentials(str(ev.user_id), ev.bot_id), 1)
-            if item.has_token
-        ]
-        tip = f"❌ 当前大神账号 role_id {credential.role_id} 还缺 token。\n"
-        if others:
-            index = others[0][0]
-            tip += f"你的第 {index} 个账号（role_id {others[0][1].role_id}）token 是齐的，发「ow账号 {index}」切过去即可。"
-        else:
-            tip += "token 需要在「大神 App」里取一次（年度有效），然后发「ow登录」按页面提示补进来。"
+    if not account.has_credential:
+        tip = (
+            f"❌ 当前账号【{account.bnet_id}】还没登录大神账号。\n"
+            "发「ow扫码」，登录成功后会自动挂到这个账号上。"
+        )
+        items = await acc_db.list_accounts(str(ev.user_id), ev.bot_id)
+        for index, item in enumerate(items, 1):
+            if item.bnet_id != account.bnet_id and item.ready:
+                tip += f"\n或者发「ow账号 {index}」切到已登录的【{item.bnet_id}】。"
+                break
         await send_text(bot, ev, tip)
+        return
+    if not account.has_token:
+        await send_text(
+            bot,
+            ev,
+            f"❌ 当前账号【{account.bnet_id}】的 role_id {account.role_id} 还缺 token。\n"
+            "token 需要在「大神 App」里取一次（年度有效），然后发「ow登录」按页面提示补进来。",
+        )
         return
 
     season = next((parse_int(t) for t in tokenize(ev.text) if parse_int(t) is not None), None)
@@ -99,8 +107,8 @@ async def ow_season(bot: Bot, ev: Event):
         bot,
         ev,
         "/dashen-summary/season/image",
-        credential.season_payload(season),
-        progress=f"正在生成你的 {label} 赛季总结（role_id {credential.role_id}），约需 1-2 分钟",
+        account.season_payload(season),
+        progress=f"正在生成 {account.bnet_id} 的 {label} 赛季总结，约需 1-2 分钟",
         timeout=900,
         command="赛季",
     )

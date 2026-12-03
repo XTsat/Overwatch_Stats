@@ -686,15 +686,18 @@ async def ow_login_submit(request: Request) -> JSONResponse:
     from .. import pool
 
     try:
-        added = await pool.persist_login(session.user_id, session.bot_id, role_id, token, note="网页登录")
+        outcome = await pool.persist_login(session.user_id, session.bot_id, role_id, token, note="网页登录")
     except Exception as exc:  # noqa: BLE001 - 写库失败要明确回给页面
         logger.error(f"[OverwatchStats] 网页登录写数据库失败: {exc}")
         return JSONResponse({"ok": False, "message": f"写入数据库失败: {exc}"}, status_code=500)
     session.done = True
     session.message = f"role_id {role_id}"
     # 不记录 token 本身
-    logger.info(f"[OverwatchStats] 网页登录成功：user={session.user_id} role_id={role_id} 新增={added}")
-    return JSONResponse({"ok": True, "role_id": role_id, "added": added})
+    logger.info(
+        f"[OverwatchStats] 网页登录成功：user={session.user_id} role_id={role_id} "
+        f"新增={outcome.created} 配对={'有' if outcome.paired else '无'}"
+    )
+    return JSONResponse({"ok": True, "role_id": role_id, "added": outcome.created, "bnet_id": outcome.bnet_id})
 
 
 def register_login_routes() -> None:

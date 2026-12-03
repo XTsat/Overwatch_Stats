@@ -6,7 +6,7 @@ import asyncio
 
 import pytest
 
-from owstats import binding as bind_db
+from owstats import accounts as acc_db
 from owstats import config as cfg
 from owstats.context import is_valid_bnet_id, maintenance_message, resolve_target, user_is_privileged
 
@@ -25,7 +25,7 @@ def _no_db(monkeypatch):
     async def _none(_user_id, _bot_id):
         return None
 
-    monkeypatch.setattr(bind_db, "get_bound_bnet", _none)
+    monkeypatch.setattr(acc_db, "get_current_bnet", _none)
 
 
 def test_valid_bnet_formats() -> None:

@@ -118,7 +118,7 @@ async def _watch(bot: Bot, ev: Event, session: qr_login.QrSession) -> None:
         if session.role_id > 0:
             note = "扫码登录" if session.ds_token else "扫码识别 role_id，待补 token"
             try:
-                created = await pool.persist_login(
+                outcome = await pool.persist_login(
                     str(ev.user_id), ev.bot_id, session.role_id, session.ds_token, note=note
                 )
             except Exception as exc:  # noqa: BLE001 - 写库失败要告诉用户
@@ -127,10 +127,21 @@ async def _watch(bot: Bot, ev: Event, session: qr_login.QrSession) -> None:
                 return
             if session.status == "done":
                 source = session.role_id_source or "token"
+                if outcome.paired and outcome.replaced:
+                    where = (
+                        f"已挂到账号【{outcome.bnet_id}】，替换了原来的 role_id {outcome.replaced_role}\n"
+                        "如果不是这个账号，先发「ow账号 序号」切号再扫一次"
+                    )
+                elif outcome.paired:
+                    where = f"已挂到你的账号【{outcome.bnet_id}】"
+                else:
+                    where = (
+                        "但你还**没绑战网 ID**：发「ow绑定 昵称#12345」，"
+                        "战网会补到这条账号上，不用重扫"
+                    )
                 await _push(
-                    f"✅ 登录成功！role_id {session.role_id}（识别来源：{source}）"
-                    f"已{'写入' if created else '更新'}到**你自己的**大神账号。\n"
-                    "现在可以查战绩了，「ow赛季」查的也是你自己的账号。",
+                    f"✅ 登录成功！role_id {session.role_id}（识别来源：{source}）{where}。\n"
+                    "之后「ow赛季」查的就是这个账号。",
                     ev=ev,
                 )
             else:

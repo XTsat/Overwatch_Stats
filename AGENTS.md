@@ -26,7 +26,7 @@
 
 - **package 布局**：根目录 `__init__.py` 只做「带进子包 + 启动钩子」，实现在同名子包 `owstats/`。**不改用 nested**（nested 要求子目录名与插件目录名逐字一致，仓库改名即断）。
 - **目录名即插件名**：仓库目录必须叫 `OverwatchStats`，与 `Plugins(name="OverwatchStats")`、`register_help("OverwatchStats", ...)` 一致。
-- **依赖方向单向**：入口 / `commands/` → `context`、`reply`、`args` → `backend`、`binding`、`dashen` → `config`、`const`；模块级不反向 import 指令模块（`context`/`reply` 现有的函数内延迟 import 是已知妥协，改群配置时抽走）。
+- **依赖方向单向**：入口 / `commands/` → `context`、`reply`、`args` → `backend`、`accounts` → `config`、`const`；模块级不反向 import 指令模块（`context`/`reply` 现有的函数内延迟 import 是已知妥协，改群配置时抽走）。
 
 新增文件按 [`docs/structure.md`](docs/structure.md) 的归属表归位，照相邻相似文件的写法动手。
 

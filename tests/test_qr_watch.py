@@ -70,7 +70,7 @@ def _clean(monkeypatch):
     qr._sessions.clear()
     qr._watchers.clear()
     async def _fake_persist(*args, **kwargs):
-        return True
+        return qr.pool.accounts.LoginSave(created=True, bnet_id="甲#1234")
 
     monkeypatch.setattr(qr.pool, "persist_login", _fake_persist)
     yield sent

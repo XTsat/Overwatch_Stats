@@ -443,12 +443,13 @@ async def ow_pwd_status(auth: str = "") -> JSONResponse:
 
         note = "密码登录" if session.ds_token else "密码登录识别到 role_id，待补 token"
         try:
-            created = await pool.persist_login(
+            outcome = await pool.persist_login(
                 session.user_id, session.bot_id, session.role_id, session.ds_token, note=note
             )
             session.saved = True
             body["saved"] = True
-            body["added"] = created
+            body["added"] = outcome.created
+            body["bnet_id"] = outcome.bnet_id
             if session.ds_token:
                 _invalidate_link(auth)
         except Exception as exc:  # noqa: BLE001 - 写库失败要告诉页面

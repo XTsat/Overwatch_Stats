@@ -21,8 +21,8 @@ from pathlib import Path
 
 from gsuid_core.logger import logger
 
+from . import accounts
 from . import config as cfg
-from . import dashen
 from .deploy import config_writer
 from .runtime import get_manager
 
@@ -70,18 +70,18 @@ async def sync_backend_pool(*, restart_when_empty: bool = True, reason: str = ""
 
     async with _get_lock():
         was_empty = not _has_real_accounts(backend_dir)
-        accounts = await dashen.pool_accounts()
+        pool_rows = await accounts.pool_accounts()
         ok, msg = config_writer.write_config(backend_dir, await manager.backend_config())
         if not ok:
             logger.error(f"[OverwatchStats] 账号池写入后端配置失败({reason}): {msg}")
             return f"写入后端配置失败：{msg}"
-        if not accounts:
+        if not pool_rows:
             return "库里还没有可用账号，后端继续用占位账号运行"
         if was_empty and restart_when_empty:
             logger.info(f"[OverwatchStats] 后端此前没有真实账号({reason})，重启使其生效")
             result = await manager.restart()
             if result.success:
-                return f"账号池已写入并重启后端（{len(accounts)} 个账号）"
+                return f"账号池已写入并重启后端（{len(pool_rows)} 个账号）"
             logger.warning(f"[OverwatchStats] 账号池写入成功但重启失败: {result.message}")
             return f"账号池已写入，但重启后端失败：{result.message}"
         logger.info(f"[OverwatchStats] 账号池已更新({reason})，{len(accounts)} 个账号，下次重启生效")
@@ -115,20 +115,20 @@ async def persist_login(
     role_id: int,
     token: str = "",
     note: str = "",
-) -> bool:
-    """登录成功的统一落库入口：写个人凭据 + 后台物化账号池。
+) -> accounts.LoginSave:
+    """登录成功的统一落库入口：写个人凭据（自动挂到当前战网）+ 后台物化账号池。
 
     四条登录链路（群里扫码 / 网页扫码 / 手机号密码 / 控制台粘贴）都走这里，
     避免每处各写一遍「存库 + 同步池」。
     """
     try:
-        created = await dashen.save_credential(user_id, bot_id, role_id, token, note)
+        saved = await accounts.save_credential(user_id, bot_id, role_id, token, note)
     except Exception as exc:  # noqa: BLE001 - 写库失败要让调用方知道
         logger.error(f"[OverwatchStats] 写入大神凭据失败: {exc}")
         raise
     logger.info(
-        f"[OverwatchStats] 大神凭据已{'新增' if created else '更新'}: "
-        f"user={user_id} role_id={role_id} 有token={bool(token)}"
+        f"[OverwatchStats] 大神凭据已{'新增' if saved.created else '更新'}: "
+        f"role_id={role_id} 有token={bool(token)} 挂到={'有' if saved.paired else '未绑战的账号'}"
     )
     schedule_pool_sync(reason="登录成功")
-    return created
+    return saved

@@ -39,8 +39,8 @@ OverwatchStats/            # 目录名 = 插件名 = Plugins(name=...)（改一�
 | `owstats/context.py` | 指令共用上下文：解析查谁 / 维护拦截 / 出图发送 | 某个指令特有的参数解析 |
 | `owstats/args.py` | 参数与关键词解析（`tokenize` / `parse_int` / 关键词表） | 业务请求 |
 | `owstats/reply.py` | 发文本 / 发图：@ 开关、体积保护与压缩、发送异常兜底 | 业务判断 |
-| `owstats/binding.py` | 战网绑定表模型 + 增删改查 | 大神凭据 |
-| `owstats/dashen.py` | 大神凭据（一人一条）表模型 + 取用 | 登录流程 UI |
+| `owstats/accounts.py` | 账号表模型 + 增删改查（一行 = 战网 + 大神凭据） | 登录流程 UI、指令 |
+| `owstats/migrate.py` | 旧两表 → 账号表的一次性合并迁移 | 账号表结构 |
 | `owstats/pool.py` | 把数据库凭据物化成后端账号池（何时重启后端） | 登录链路 |
 | `owstats/ai_limit.py` | 锐评每日限次（数据目录 JSON 计数） | 通用限流 |
 | `owstats/violation.py` | 违规封禁保险（手动标记后禁用该指令 12 小时） | 自动风控 |
@@ -63,7 +63,7 @@ commands/  web/  help.py  admin_models.py
    context.py   runtime.py   pool.py
         │            │
         ▼            ▼
-  backend.py  binding.py  dashen.py  reply.py  args.py  ai_limit.py  violation.py
+  backend.py  accounts.py  migrate.py  reply.py  args.py  ai_limit.py  violation.py
         │
         ▼
      config.py   const.py   net.py
@@ -87,7 +87,7 @@ GsCore 的插件是 **import 即注册**：没有 `Star` 那样的实例，没�
 |---|---|---|
 | 插件目录（本仓库） | 代码、`ICON.png`、`docs/`、`tests/` | 更新/重装会整体覆盖 |
 | `data/OverwatchStats/` | 配置 JSON、后端安装目录、临时图片、群配置、限次计数、部署状态 | 用户数据，永久 |
-| `data/GsData.db` | 绑定表、大神凭据表（`overwatchbind` / `overwatchdashen`） | 用户数据，永久 |
+| `data/GsData.db` | 账号表（`overwatchaccount`）；旧的 `overwatchbind` / `overwatchdashen` 迁移后不再读写 | 用户数据，永久 |
 
 路径一律从 `const.DATA_DIR` 取（内部是 `get_res_path() / "OverwatchStats"`），禁止在别处手写 `data/...` 相对路径——工作目录不是插件目录。
 

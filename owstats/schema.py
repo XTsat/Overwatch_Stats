@@ -21,11 +21,10 @@ from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import text
 from sqlmodel import SQLModel
 
-from .binding import OverwatchBind
-from .dashen import OverwatchDashen
+from .accounts import OverwatchAccount
 
 # 本插件全部表模型。新表加到这里即可被自动创建与补列覆盖。
-MODELS: tuple[Any, ...] = (OverwatchBind, OverwatchDashen)
+MODELS: tuple[Any, ...] = (OverwatchAccount,)
 
 
 def model_tables() -> list[Any]:

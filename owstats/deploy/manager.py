@@ -361,15 +361,15 @@ class DeployManager:
         账号已从配置页搬进数据库（一人一条），所以凡是「有没有可用账号」的判断
         都必须先刷新一次，否则会一直拿着启动时的空列表。
         """
-        from .. import dashen
+        from .. import accounts
 
         try:
-            accounts = await dashen.pool_accounts()
+            pool = await accounts.pool_accounts()
         except Exception as exc:  # noqa: BLE001 - 汇总失败不该让部署流程崩
             logger.warning(f"[OverwatchStats] 汇总大神账号失败: {exc}")
             accounts = []
-        self._config["dashen_accounts"] = accounts
-        return accounts
+        self._config["dashen_accounts"] = pool
+        return pool
 
     async def backend_config(self) -> dict:
         """生成写入后端用的配置：账号池来自数据库，AI 锐评三元组来自 GsCore。"""

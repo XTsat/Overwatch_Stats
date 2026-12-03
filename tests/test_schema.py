@@ -32,13 +32,13 @@ class _Table:
 
 
 def test_missing_columns_returns_only_absent() -> None:
-    table = _Table("overwatchdashen", [_Column("id"), _Column("user_id"), _Column("token")])
+    table = _Table("overwatchaccount", [_Column("id"), _Column("user_id"), _Column("token")])
     missing = schema.missing_columns(table, ["id", "user_id"])
     assert [column.name for column in missing] == ["token"]
 
 
 def test_missing_columns_empty_when_up_to_date() -> None:
-    table = _Table("overwatchdashen", [_Column("id"), _Column("token")])
+    table = _Table("overwatchaccount", [_Column("id"), _Column("token")])
     assert schema.missing_columns(table, ["id", "token"]) == []
 
 
@@ -62,6 +62,5 @@ def test_admin_models_registered_for_database_page() -> None:
     from owstats import admin_models
 
     labels = {admin.page_schema.label for admin in site.registered}
-    assert "战网绑定" in labels
-    assert "大神账号" in labels
-    assert admin_models.OverwatchDashenAdmin.model is admin_models.OverwatchDashen
+    assert "账号" in labels
+    assert admin_models.OverwatchAccountAdmin.model is admin_models.OverwatchAccount

@@ -10,8 +10,8 @@ from gsuid_core.bot import Bot
 from gsuid_core.models import Event
 from gsuid_core.sv import SV
 
+from .. import accounts as acc_db
 from .. import config as cfg
-from .. import dashen
 from ..args import tokenize
 from ..reply import send_text
 from ..runtime import get_manager
@@ -40,7 +40,7 @@ async def ow_deploy(bot: Bot, ev: Event):
 
 async def _dashen_state() -> str:
     """按数据库里的个人凭据汇总，避免用户看到「已配置」却查不出数据。"""
-    total, ready = await dashen.stats()
+    total, ready = await acc_db.stats()
     if ready:
         return f"已登录 {total} 人，其中 {ready} 个凭据可用"
     if total:
