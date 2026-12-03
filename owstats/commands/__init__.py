@@ -10,6 +10,7 @@ from . import (
     info,
     login,
     players,
+    qr,
     subscribe,
     summary,
 )  # noqa: F401
@@ -24,6 +25,7 @@ __all__ = [
     "info",
     "login",
     "players",
+    "qr",
     "subscribe",
     "summary",
 ]

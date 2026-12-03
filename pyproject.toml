@@ -1,6 +1,6 @@
 [project]
 name = "OverwatchStats"
-version = "4.0.0"  # 与 owstats/version.py 保持一致；发版时两处同步
+version = "1.0.0"  # 与 owstats/version.py 保持一致；发版时两处同步
 description = "守望先锋国服战绩查询（GsCore 插件）：绑定战网账号后，群内即可查战绩总结、单局详情、强度指数、英雄云图、省榜与绝活榜，结果直接生成图片。"
 authors = [{ name = "XTsat" }]
 license = { text = "GPL-3.0" }

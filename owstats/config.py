@@ -43,13 +43,15 @@ CONFIG_DEFAULT = {
     "div_basic": GsDivider("基础", "开箱必填与常用开关", "① 基础"),
     "deploy_mode": GsStrConfig(
         "后端来源",
-        "auto：插件自动安装并托管 Overstats 后端（默认）；manual：连接你已有的后端",
+        "auto：插件自动安装并托管 Overstats 后端（默认，装完即可用）；"
+        "manual：连接你已有的后端（后端在别的机器/多人共用时选这个）",
         "auto",
         options=["auto", "manual"],
     ),
     "auto_install": GsBoolConfig(
         "启动时自动准备后端",
-        "auto 模式下，插件加载时检查后端；没装就装、没跑就启动。关掉则只连不装",
+        "auto 模式下插件加载时自动检查：没装就装、没跑就启动（默认开）。"
+        "关掉后不会自动安装，但仍可用 ow后端部署 手动装",
         True,
     ),
     "overstats_api_url": GsStrConfig(
