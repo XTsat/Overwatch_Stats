@@ -1,0 +1,95 @@
+"""测试环境：把 GsCore 的可选依赖桩掉，使纯逻辑可离线单测。
+
+这些测试**不**启动 GsCore，只覆盖本插件自己的纯函数与配置结构；
+与运行时强耦合的部分（指令派发、网页路由）由容器内的冒烟脚本覆盖。
+"""
+
+from __future__ import annotations
+
+import sys
+import types
+from typing import Any
+
+
+class _Any:
+    """万能桩：任何属性访问/调用都返回自身，足以让 import 通过。"""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        pass
+
+    def __getattr__(self, name: str) -> "_Any":
+        return _Any()
+
+    def __call__(self, *args: Any, **kwargs: Any) -> "_Any":
+        return _Any()
+
+    def __iter__(self):
+        return iter(())
+
+
+def _module(name: str, **attrs: Any) -> None:
+    if name in sys.modules:
+        return
+    module = types.ModuleType(name)
+    module.__dict__.update(attrs)
+    sys.modules[name] = module
+
+
+class _Logger:
+    def __getattr__(self, name: str):
+        return lambda *a, **k: None
+
+
+# ── gsuid_core 桩 ────────────────────────────────────────────────
+_module("gsuid_core")
+_module("gsuid_core.logger", logger=_Logger())
+_module("gsuid_core.data_store", get_res_path=lambda *a, **k: __import__("pathlib").Path("/tmp/owstats_test"))
+_module("gsuid_core.bot", Bot=_Any)
+_module("gsuid_core.models", Event=_Any)
+_module("gsuid_core.segment", MessageSegment=_Any)
+_module("gsuid_core.sv", SV=_Any, Plugins=_Any)
+_module("gsuid_core.server", on_core_start=lambda *a, **k: (lambda f: f), on_core_start_before=lambda *a, **k: (lambda f: f))
+class _FakeApp:
+    """FastAPI app 的桩：记录注册的路由装饰器即可。"""
+
+    def __init__(self) -> None:
+        self.routes: list[str] = []
+
+    def get(self, path: str, **kwargs: Any):
+        self.routes.append(("GET", path))
+        return lambda func: func
+
+    def post(self, path: str, **kwargs: Any):
+        self.routes.append(("POST", path))
+        return lambda func: func
+
+
+FAKE_APP = _FakeApp()
+_module("gsuid_core.web_app", app=FAKE_APP)
+_module("gsuid_core.utils")
+_module("gsuid_core.utils.database")
+class _BindBase:
+    """Bind 基类的桩：能被子类继承，忽略 table= 之类的类关键字。"""
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__()
+
+
+_module("gsuid_core.utils.database.base_models", Bind=_BindBase)
+_module("gsuid_core.utils.plugins_config")
+_module("gsuid_core.utils.plugins_config.gs_config", StringConfig=_Any)
+_module(
+    "gsuid_core.utils.plugins_config.models",
+    ButtonState=_Any,
+    GsBoolConfig=_Any,
+    GsButtonConfig=_Any,
+    GsDivider=_Any,
+    GsFloatConfig=_Any,
+    GsIntConfig=_Any,
+    GsListStrConfig=_Any,
+    GsRepeatGroupConfig=_Any,
+    GsStrConfig=_Any,
+)
+_module("gsuid_core.utils.plugins_config.button_action", ButtonReport=_Any, register_config_button=lambda *a, **k: None)
+_module("gsuid_core.config", core_config=_Any())
+_module("sqlmodel", Field=lambda *a, **k: None)

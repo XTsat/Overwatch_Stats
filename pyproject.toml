@@ -1,0 +1,20 @@
+[project]
+name = "OverwatchStats"
+version = "4.0.0"
+description = "守望先锋国服战绩查询（GsCore 插件）：绑定战网账号后，群内即可查战绩总结、单局详情、强度指数、英雄云图、省榜与绝活榜，结果直接生成图片。"
+authors = [{ name = "XTsat" }]
+license = { text = "GPL-3.0" }
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["httpx>=0.27"]
+
+[tool.pdm]
+distribution = false
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+ignore = ["E501"]

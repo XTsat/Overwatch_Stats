@@ -1,0 +1,325 @@
+"""玩家数据类指令：数据 / 对局 / 单局 / 段位 / 同玩。"""
+
+from __future__ import annotations
+
+import base64
+from typing import Any
+
+from gsuid_core.bot import Bot
+from gsuid_core.logger import logger
+from gsuid_core.models import Event
+from gsuid_core.sv import SV
+
+from .. import config as cfg
+from ..args import extract_keywords, is_bnet, normalize_bnet, parse_int, tokenize
+from ..backend import resolve_backend_url
+from ..context import maintenance_message, render, resolve_target, send_progress, user_is_privileged
+from ..reply import send_image, send_text
+
+sv_ow_player = SV("ow玩家数据", priority=5)
+sv_ow_match = SV("ow对局", priority=5)
+
+# 「对局 <英雄> <序号>」的英雄上下文，5 分钟内有效，纯内存
+_hero_context: dict[str, tuple[str, float]] = {}
+_HERO_CONTEXT_TTL = 300.0
+
+
+def _hero_key(ev: Event) -> str:
+    return f"{ev.bot_id}:{ev.group_id or ''}:{ev.user_id}"
+
+
+def _remember_hero(ev: Event, hero: str) -> None:
+    import time
+
+    _hero_context[_hero_key(ev)] = (hero, time.time() + _HERO_CONTEXT_TTL)
+
+
+def _get_hero(ev: Event) -> str:
+    import time
+
+    item = _hero_context.get(_hero_key(ev))
+    if item and item[1] > time.time():
+        return item[0]
+    _hero_context.pop(_hero_key(ev), None)
+    return ""
+
+
+@sv_ow_player.on_command(("数据", "profile"), block=True)
+async def ow_profile(bot: Bot, ev: Event):
+    blocked = maintenance_message(ev)
+    if blocked:
+        await send_text(bot, ev, blocked)
+        return
+    positional, fields = extract_keywords(tokenize(ev.text))
+    mode = str(fields.get("game_mode") or "quick")
+    bnet_arg = next((t for t in positional if is_bnet(t)), "")
+    target, error = await resolve_target(ev, bnet_arg)
+    if error:
+        await send_text(bot, ev, error)
+        return
+    await render(
+        bot,
+        ev,
+        "/dashen-profile/image",
+        {"bnet_id": target, "mode": mode},
+        progress=f"正在生成 {target} 的玩家详情",
+    )
+
+
+@sv_ow_match.on_command(("对局", "match"), block=True)
+async def ow_match(bot: Bot, ev: Event):
+    """最近对局列表；带序号时直接走单局详情。"""
+    blocked = maintenance_message(ev)
+    if blocked:
+        await send_text(bot, ev, blocked)
+        return
+    positional, fields = extract_keywords(tokenize(ev.text))
+    bnet_arg = ""
+    hero = ""
+    index: int | None = None
+    for token in positional:
+        if is_bnet(token):
+            bnet_arg = token
+        elif parse_int(token) is not None and index is None:
+            index = parse_int(token)
+        elif not hero:
+            hero = token
+    if index is not None:
+        analyze = fields.get("analyze")
+        await _match_detail(bot, ev, index, hero, bnet_arg, analyze if isinstance(analyze, bool) else None)
+        return
+    key = _hero_key(ev)
+    if not hero:
+        _hero_context.pop(key, None)
+    target, error = await resolve_target(ev, bnet_arg)
+    if error:
+        await send_text(bot, ev, error)
+        return
+    payload: dict[str, Any] = {"bnet_id": target}
+    if hero:
+        payload["hero"] = hero
+    ok = await render(
+        bot,
+        ev,
+        "/dashen-match/image",
+        payload,
+        progress=f"正在拉取 {target} 的最近对局" + (f"（英雄：{hero}）" if hero else ""),
+    )
+    if ok and hero:
+        _remember_hero(ev, hero)
+
+
+async def _match_detail(
+    bot: Bot,
+    ev: Event,
+    index: int,
+    hero: str,
+    bnet_arg: str,
+    analyze: bool | None = None,
+    show_all_heroes: bool = True,
+) -> None:
+    """单局详细：后端返回多张图片（JSON replies），逐张下载后发送。"""
+    if index > 20:
+        await send_text(bot, ev, "❌ 单局序号不能大于 20")
+        return
+    index = max(0, index - 1)
+    target, error = await resolve_target(ev, bnet_arg)
+    if error:
+        await send_text(bot, ev, error)
+        return
+    if not hero:
+        hero = _get_hero(ev)
+    allow_analyze = (
+        analyze
+        if analyze is not None
+        else bool(cfg.get_config("ai_review_auto_enabled")) or user_is_privileged(ev)
+    )
+    payload: dict[str, Any] = {
+        "bnet_id": target,
+        "index": str(index),
+        "limit": "20",
+        "include_fight": True,
+        "include_previous_season": True,
+        "show_all_heroes": show_all_heroes,
+        "analyze": allow_analyze,
+    }
+    if hero:
+        payload["hero"] = hero
+    await send_progress(bot, ev, f"正在拉取 {target} 第 {index + 1} 局详细战绩")
+    url = f"{resolve_backend_url()}/dashen-match/detail/replies"
+    data = await _post_json(url, payload)
+    if data is None:
+        await send_text(bot, ev, "❌ 获取单局详细失败，请稍后重试")
+        return
+    replies = data.get("replies") or []
+    if not replies:
+        await send_text(bot, ev, "❌ 未能生成该单局的详细图片")
+        return
+    sent = 0
+    for item in replies:
+        image = await _load_reply_image(item)
+        if image and await send_image(bot, ev, image):
+            sent += 1
+    if not sent:
+        await send_text(bot, ev, "❌ 单局图片下载失败，请稍后重试")
+
+
+async def _post_json(url: str, payload: dict[str, Any]) -> dict[str, Any] | None:
+    import httpx
+
+    for attempt in (1, 2):
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=10.0)) as client:
+                resp = await client.post(url, json=payload)
+            if resp.status_code == 200:
+                data = resp.json()
+                return data if isinstance(data, dict) else None
+            if attempt == 1 and resp.status_code in (429, 500, 502, 503, 504):
+                import asyncio
+
+                logger.warning(f"[OverwatchStats] 单局详细瞬时错误 {resp.status_code}，10 秒后重试")
+                await asyncio.sleep(10)
+                continue
+            return None
+        except Exception as exc:  # noqa: BLE001
+            if attempt == 1:
+                import asyncio
+
+                logger.warning(f"[OverwatchStats] 单局详细请求异常，10 秒后重试: {exc}")
+                await asyncio.sleep(10)
+                continue
+            logger.error(f"[OverwatchStats] 单局详细请求失败: {exc}")
+            return None
+    return None
+
+
+async def _load_reply_image(item: Any) -> bytes | None:
+    """把后端 replies 里的一项解析成图片字节（base64 / 相对路径 / http）。"""
+    import httpx
+
+    raw = ""
+    if isinstance(item, dict):
+        if item.get("type") == "image":
+            raw = str(item.get("base64") or "").strip()
+        if not raw:
+            for key in ("url", "image", "src", "path", "file"):
+                if item.get(key):
+                    raw = str(item[key]).strip()
+                    break
+    else:
+        raw = str(item).strip()
+    if not raw:
+        return None
+    try:
+        if raw.startswith("base64://"):
+            return base64.b64decode(raw.replace("base64://", ""))
+        if raw.startswith("data:image") and "base64," in raw:
+            return base64.b64decode(raw.split("base64,", 1)[1])
+        if len(raw) > 100 and not raw.startswith(("http", "/")):
+            padded = raw + "=" * (-len(raw) % 4)
+            try:
+                return base64.b64decode(padded)
+            except Exception:  # noqa: BLE001 - 不是 base64 就按 URL 处理
+                pass
+        base = resolve_backend_url().rstrip("/").removesuffix("/api/v2")
+        url = raw if raw.startswith("http") else f"{base}{raw if raw.startswith('/') else '/' + raw}"
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.get(url)
+        return resp.content if resp.status_code == 200 else None
+    except Exception as exc:  # noqa: BLE001
+        logger.error(f"[OverwatchStats] 单局图片解析失败: {exc}")
+        return None
+
+
+@sv_ow_match.on_command(("单局", "detail"), block=True)
+async def ow_match_detail(bot: Bot, ev: Event):
+    blocked = maintenance_message(ev)
+    if blocked:
+        await send_text(bot, ev, blocked)
+        return
+    positional, fields = extract_keywords(tokenize(ev.text))
+    index = 0
+    bnet_arg = ""
+    hero = ""
+    for token in positional:
+        digit = parse_int(token)
+        if digit is not None:
+            index = digit
+        elif is_bnet(token):
+            bnet_arg = normalize_bnet(token)
+        elif not hero:
+            hero = token
+    if index <= 0:
+        index = 1
+    analyze = fields.get("analyze")
+    show_all = fields.get("show_all_heroes")
+    await _match_detail(
+        bot,
+        ev,
+        index,
+        hero,
+        bnet_arg,
+        analyze if isinstance(analyze, bool) else None,
+        show_all if isinstance(show_all, bool) else True,
+    )
+
+
+@sv_ow_player.on_command(("段位", "rank"), block=True)
+async def ow_rank(bot: Bot, ev: Event):
+    blocked = maintenance_message(ev)
+    if blocked:
+        await send_text(bot, ev, blocked)
+        return
+    positional, _fields = extract_keywords(tokenize(ev.text))
+    bnet_arg = ""
+    seasons: list[int] = []
+    for token in positional:
+        digit = parse_int(token)
+        if digit is not None:
+            seasons.append(digit)
+        else:
+            bnet_arg = normalize_bnet(token)
+    target, error = await resolve_target(ev, bnet_arg)
+    if error:
+        await send_text(bot, ev, error)
+        return
+    payload: dict[str, Any] = {"bnet_id": target}
+    if len(seasons) >= 1:
+        payload["start_season"] = seasons[0]
+    if len(seasons) >= 2:
+        payload["end_season"] = seasons[1]
+    hint = ""
+    if len(seasons) == 1:
+        hint = f"（从 S{seasons[0]} 起）"
+    elif len(seasons) >= 2:
+        hint = f"（S{seasons[0]} ~ S{seasons[1]}）"
+    await render(
+        bot,
+        ev,
+        "/dashen-rank-history/image",
+        payload,
+        progress=f"正在追溯 {target} 的天梯段位记录{hint}",
+    )
+
+
+@sv_ow_player.on_command("同玩", block=True)
+async def ow_sameplay(bot: Bot, ev: Event):
+    blocked = maintenance_message(ev)
+    if blocked:
+        await send_text(bot, ev, blocked)
+        return
+    positional, _fields = extract_keywords(tokenize(ev.text))
+    players = [normalize_bnet(t) for t in positional if is_bnet(t)]
+    if len(players) == 1:
+        own, _err = await resolve_target(ev, "")
+        players = [own, players[0]] if own else players
+    if len(players) < 2:
+        await send_text(bot, ev, "❌ 需要两个战网 ID，例如：ow同玩 玩家A#1234 玩家B#5678")
+        return
+    await render(
+        bot,
+        ev,
+        "/dashen-sameplay/image",
+        {"player1_bnet_id": players[0], "player2_bnet_id": players[1]},
+        progress=f"正在分析 {players[0]} 与 {players[1]} 的开黑战绩",
+    )

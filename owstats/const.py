@@ -1,0 +1,56 @@
+"""插件级常量与路径。
+
+数据落盘一律走 GsCore 的数据目录（``get_res_path()``），
+**不写插件自身目录**——插件更新/重装会覆盖目录，用户数据会丢。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from gsuid_core.data_store import get_res_path
+
+# 插件目录名即 GsCore 里的插件名（plugins/<目录名>），下面多处依赖它保持稳定。
+PLUGIN_NAME: str = Path(__file__).resolve().parent.parent.name
+
+# 数据根目录：data/OverwatchStats/
+DATA_DIR: Path = get_res_path() / "OverwatchStats"
+
+# 后端（Overstats）安装目录：data/OverwatchStats/backend/
+BACKEND_DIR: Path = DATA_DIR / "backend"
+
+# 临时图片目录：data/OverwatchStats/temp/
+TEMP_DIR: Path = DATA_DIR / "temp"
+
+CONFIG_PATH: Path = DATA_DIR / "config.json"
+
+# 部署状态文件（供「状态」命令与网页读取）
+STATE_PATH: Path = DATA_DIR / "backend_state.json"
+
+for _path in (DATA_DIR, TEMP_DIR):
+    _path.mkdir(parents=True, exist_ok=True)
+
+# 后端默认监听地址与端口（插件托管模式）
+DEFAULT_BACKEND_HOST = "127.0.0.1"
+DEFAULT_BACKEND_PORT = 18081
+
+# 上游后端仓库
+DEFAULT_BACKEND_REPO = "https://github.com/AddOneSecondL/Overstats.git"
+
+# 请求后端时的默认超时（秒）：出图接口普遍偏慢
+DEFAULT_TIMEOUT = 600
+
+# 后端返回的错误码 → 给用户的友好文案
+FRIENDLY_UPSTREAM_ERRORS: dict[str, str] = {
+    "bnet_not_found": "❌ 查询不到该战网账号，请检查 ID 是否正确（严格区分大小写，形如 昵称#12345）",
+    "customer_token_error": "❌ 大神账号凭据失效，请重新获取 role_id 与 token 后填入配置",
+    "dashen_account_missing": "❌ 还没配置大神账号：请在配置「基础 → 大神账号」填入 role_id 与 token",
+    "summary_empty": "ℹ️ 这段时间没有对局记录",
+    "dashen_not_bound": "❌ 该大神账号还没有绑定战网账号，请先在大神侧完成绑定",
+    "backend_not_ready": "❌ 后端尚未就绪：首次自动安装/启动需要几分钟，稍后再试",
+    "network_error": "❌ 连不上后端：请确认后端地址正确、服务已启动",
+    "invalid_image": "❌ 后端返回的图片数据无效，请稍后重试",
+}
+
+# 模式文案（错误文案里的 {mode} 占位）
+MODE_LABELS: dict[str, str] = {"quick": "快速", "competitive": "竞技"}

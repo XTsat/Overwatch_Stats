@@ -1,0 +1,53 @@
+"""帮助指令。"""
+
+from __future__ import annotations
+
+from gsuid_core.bot import Bot
+from gsuid_core.models import Event
+from gsuid_core.sv import SV
+
+from ..reply import send_text
+
+sv_ow_help = SV("ow帮助", priority=5)
+
+HELP_TEXT = """🎯 守望先锋国服数据查询
+所有指令都以 ow 开头，多数指令可以附加别人的「昵称#数字」查询。
+
+【绑定】
+ow绑定 昵称#12345   绑定自己的战网
+ow解绑              解除绑定
+ow我的              查看当前绑定
+
+【战绩】
+ow今日 / ow昨日 / ow本周 / ow赛季
+ow数据 [快速|竞技]     玩家详情卡片
+ow对局 [序号] [英雄]   最近对局 / 直接看某局
+ow单局 [序号] [英雄] [锐评开|锐评关] [全员关]
+ow段位 [起始赛季] [结束赛季]
+ow同玩 战网A 战网B     开黑胜率
+
+【进阶】
+ow快速强度 / ow竞技强度 [对局数 3-12]
+ow快速云图 / ow竞技云图 [赛季] / ow地图云图
+ow威能 英雄名 / ow英雄 英雄名 [快速|竞技] [段位]
+ow分布 [快速|竞技] [段位]
+ow对比 战网A 战网B [英雄] [快速|竞技] [赛季]
+ow百科 英雄名 [问题]
+
+【榜单与资讯】
+ow省榜 省份 tank|dps|healer|open
+ow绝活榜 省份 英雄名 [开放]
+ow商店 / ow赛事 / ow活动 / ow更新 [latest|small|big]
+owbanpick [快速|竞技] [段位] / owmappick / ow皮肤 关键词
+ow猜猜
+
+【管理】（需要管理员）
+ow后端部署 / ow后端状态 / ow后端更新
+ow后端停止 / ow后端重启 / ow后端部署日志
+ow维护 开|关
+"""
+
+
+@sv_ow_help.on_fullmatch(("帮助", "help"), block=True)
+async def ow_help(bot: Bot, ev: Event):
+    await send_text(bot, ev, HELP_TEXT)
