@@ -171,7 +171,7 @@ async def _watch(bot: Bot, ev: Event, session: qr_login.QrSession) -> None:
         _watchers.pop(key, None)
 
 
-@sv_ow_qr.on_command(("扫码", "扫码登录"), block=True)
+@sv_ow_qr.on_command("扫码", block=True)
 async def ow_qr_login(bot: Bot, ev: Event):
     """用法：ow扫码
 

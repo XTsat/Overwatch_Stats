@@ -53,7 +53,7 @@ Python ≥3.10（GsCore 容器实测 3.12）、`httpx` 是唯一硬依赖、`ruf
 - 所有指令挂在 `ow` 前缀下，`allow_empty_prefix=False`，**不注册裸指令**（避免和别的插件撞车）。
 - 分发顺序是「全匹配优先 → 优先级 → 关键字长度降序」，且命中后 `block=True` 即停：`on_command` 是 **startswith**、余下文本进 `ev.text`，所以 `ow扫码状态` 会先于 `ow扫码` 命中（走长度排序）。要表达精确相等就用 `on_fullmatch`（如 `ow后端部署日志`），别依赖注册顺序。
 - 管理类指令用 `SV(..., pm=1)` 限制为管理员（GsCore 权限是 `user_pm`，0 = 主人、数字越大越低；**没有 AstrBot 那种 `@filter.permission_type` 装饰器**）。
-- 新增 / 删除指令同步四处：`HELP_TEXT`（`ow帮助` 与 `ow全部` 共用这一份）、`QUICK_GUIDE`（`ow速查`）、`ow管理帮助`、README 指令表。
+- 新增 / 删除指令同步四处：`HELP_TEXT`（`ow帮助` 输出）、`QUICK_GUIDE`（`ow速查`）、`ow管理帮助`、README 指令表。
 
 注册写法、参数解析、帮助同步、群配置与定时推送细则见 [`docs/commands.md`](docs/commands.md)。
 

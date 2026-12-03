@@ -61,7 +61,7 @@ ow封禁 / ow解封 <用户ID> <指令名> / ow黑名单
 ow管理帮助          管理指令的完整说明
 
 【帮助】
-ow帮助 / ow全部     这条完整清单
+ow帮助              这条完整清单
 ow速查              一句话快速指南
 """
 
@@ -89,8 +89,3 @@ QUICK_GUIDE = """📌 快速指南
 @sv_ow_help.on_fullmatch("速查", block=True)
 async def ow_quick_guide(bot: Bot, ev: Event):
     await send_text(bot, ev, QUICK_GUIDE)
-
-
-@sv_ow_help.on_fullmatch("全部", block=True)
-async def ow_all_commands(bot: Bot, ev: Event):
-    await send_text(bot, ev, HELP_TEXT)

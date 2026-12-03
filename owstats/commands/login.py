@@ -87,7 +87,7 @@ async def public_base() -> str:
     return f"http://{host}:{port}"
 
 
-@sv_ow_login.on_command(("登录", "一键登录"), block=True)
+@sv_ow_login.on_command("登录", block=True)
 async def ow_login(bot: Bot, ev: Event):
     """发一条包含多种登录方式的提示，并把网页链接（或二维码）发出去。"""
     from .. import config as cfg

@@ -77,7 +77,7 @@ async def ow_today(bot: Bot, ev: Event):
 
 新增 / 删除 / 改名指令时，四处一起改，缺一处就是「用户找不到」：
 
-1. `owstats/commands/help_command.py` 的 `HELP_TEXT`——`ow帮助` 与 `ow全部` 输出的是同一份文本（`ow全部` 是别名，不是第二份清单）；
+1. `owstats/commands/help_command.py` 的 `HELP_TEXT`——`ow帮助` 输出的完整清单；
 2. 同文件的 `QUICK_GUIDE`（`ow速查`）——独立的一句话指南，只列最常用的几条；
 3. `owstats/commands/admin.py` 的 `ow管理帮助` 文本——管理类指令的完整说明，`HELP_TEXT` 里只留一行指路；
 4. `README.md` 的指令表；
