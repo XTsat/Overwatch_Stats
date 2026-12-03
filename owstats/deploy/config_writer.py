@@ -127,6 +127,7 @@ def _format_accounts(accounts: list[dict] | None) -> str:
     一个有效账号都没有时写占位账号，让上游后端能先启动（见 PLACEHOLDER_ACCOUNT）。
     """
     lines = ["["]
+    used_names: set[str] = set()
     for acc in accounts or []:
         if not isinstance(acc, dict):
             continue
@@ -140,6 +141,12 @@ def _format_accounts(accounts: list[dict] | None) -> str:
             # 跳过无效账号
             logger.warning(f"[OverwatchStats][部署] 跳过无效账号配置: name={name}, role_id={role_id}")
             continue
+        # 后端启动时会拒绝重名账号（config/loader.py 抛 ValueError、进程直接退出），
+        # 而备注是用户自己填的、迁移来的旧记录常常整批同名，这里统一补成唯一名字。
+        if name in used_names:
+            suffix = f"-{role_id}"
+            name = f"{name[: max(1, 32 - len(suffix))]}{suffix}"
+        used_names.add(name)
         # 用 repr 确保安全转义
         lines.append(f"    {{'name': {name!r}, 'role_id': {role_id}, 'token': {token!r}}},")
 
