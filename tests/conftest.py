@@ -10,6 +10,8 @@ import sys
 import types
 from typing import Any
 
+import pytest
+
 
 class _Any:
     """万能桩：任何属性访问/调用都返回自身，足以让 import 通过。"""
@@ -193,3 +195,62 @@ _module("gsuid_core.help")
 _module("gsuid_core.help.utils", register_help=lambda *a, **k: None)
 _module("PIL")
 _module("PIL.Image", Image=_Any)
+
+
+# ── 内存表夹具：让「多行」语义可离线单测 ──────────────────────
+class _FakeRow:
+    """模拟一条 ORM 行：任意列都能读写成属性。"""
+
+    def __init__(self, **fields):
+        self.__dict__.update(fields)
+
+
+@pytest.fixture()
+def fake_table(monkeypatch):
+    """把表模型换成内存实现，支持 select_rows / insert_data / update_data_by_uid / delete_row。
+
+    只用列名做等值过滤，足以覆盖本插件所有读写路径；返回行列表，供断言检查。
+    """
+    def _install(model):
+        rows: list[_FakeRow] = []
+
+        def _match(row, data):
+            return all(getattr(row, key, None) == value for key, value in data.items())
+
+        async def _select_rows(**data):
+            return [row for row in rows if _match(row, data)]
+
+        async def _insert_data(user_id, bot_id, **data):
+            rows.append(_FakeRow(id=len(rows) + 1, user_id=str(user_id), bot_id=str(bot_id), **data))
+            return 0
+
+        async def _update_data_by_uid(uid, bot_id=None, **_ignored):
+            data = _ignored
+            for row in rows:
+                if getattr(row, "uid", None) != uid:
+                    continue
+                if bot_id is not None and getattr(row, "bot_id", None) != bot_id:
+                    continue
+                for key, value in data.items():
+                    setattr(row, key, value)
+            return 0
+
+        async def _delete_row(**data):
+            before = len(rows)
+            rows[:] = [row for row in rows if not _match(row, data)]
+            return 1 if len(rows) != before else 0
+
+        async def _get_all_data():
+            return list(rows)
+
+        for name, fn in (
+            ("select_rows", _select_rows),
+            ("insert_data", _insert_data),
+            ("update_data_by_uid", _update_data_by_uid),
+            ("delete_row", _delete_row),
+            ("get_all_data", _get_all_data),
+        ):
+            monkeypatch.setattr(model, name, fn, raising=False)
+        return rows
+
+    return _install

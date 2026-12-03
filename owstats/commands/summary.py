@@ -79,13 +79,18 @@ async def ow_season(bot: Bot, ev: Event):
         await send_text(bot, ev, "❌ 你的大神记录里没有可用的 role_id，请重新发「ow扫码」登录。")
         return
     if not credential.has_token:
-        await send_text(
-            bot,
-            ev,
-            f"❌ 已经识别到你的 role_id {credential.role_id}，但还缺 token。\n"
-            "token 需要在「大神 App」里取一次（年度有效），"
-            "然后发「ow登录」按页面提示补进来。",
-        )
+        others = [
+            (index, item)
+            for index, item in enumerate(await dashen.list_credentials(str(ev.user_id), ev.bot_id), 1)
+            if item.has_token
+        ]
+        tip = f"❌ 当前大神账号 role_id {credential.role_id} 还缺 token。\n"
+        if others:
+            index = others[0][0]
+            tip += f"你的第 {index} 个账号（role_id {others[0][1].role_id}）token 是齐的，发「ow账号 {index}」切过去即可。"
+        else:
+            tip += "token 需要在「大神 App」里取一次（年度有效），然后发「ow登录」按页面提示补进来。"
+        await send_text(bot, ev, tip)
         return
 
     season = next((parse_int(t) for t in tokenize(ev.text) if parse_int(t) is not None), None)

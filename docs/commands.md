@@ -63,6 +63,10 @@ async def ow_today(bot: Bot, ev: Event):
 - `ev.text` 是**去掉指令本身后**的剩余文本；解析用 `args.tokenize(ev.text)`，不要自己 `split()`。
 - 关键词无序、可省略、可混用（`快速` / `竞技` / `青铜`…`英杰` / `锐评开`…），映射表在 `args.KEYWORD_MAP`；新增关键词加表，不在命令里写 `if "快速" in text`。
 - 「查谁」只有一条路径：`context.resolve_target(ev, arg)`，优先级 `显式战网 ID > @某人 > 自己绑定`；不带 ID 就查自己。
+  一人可绑多个战网 ID 时，「自己」指**当前账号**（`is_default` 那条），切换走 `ow账号 序号`。
+- 多账号表（`overwatchbind` / `overwatchdashen`）的序号一律按「`is_default` 在前、其次 `id` 升序」生成，
+  列表与切换用同一套顺序，否则用户按列表说的序号会切错号。
+- 账号类操作归 `commands/account.py`（`ow账号`）；`ow绑定` / `ow解绑` / `ow我的` 仍在 `commands/bind.py`。
 - 请求与出图走 `context.render(...)`（含进度提示、超时、错误文案、群级开关）；**命令里禁止直接 `httpx`**。
 - 纯文本回复走 `reply.send_text`，图片走 `reply.send_image`，不要直接 `bot.send`（会绕过 @ 开关与体积保护）。
 - 慢指令（出图、部署、扫码）先回一条进度提示，进度风格由配置 `progress_style` 与群级开关 `progress` 控制，不要在命令里自造。

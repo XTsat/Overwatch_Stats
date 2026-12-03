@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
 from pathlib import Path
 
@@ -17,12 +18,14 @@ from owstats import dashen, pool
 class _Row:
     """模拟 ORM 行。"""
 
-    def __init__(self, user_id="", bot_id="", uid="", token="", note=""):
+    def __init__(self, user_id="", bot_id="", uid="", token="", note="", is_default=0, id=0):
         self.user_id = user_id
         self.bot_id = bot_id
         self.uid = uid
         self.token = token
         self.note = note
+        self.is_default = is_default
+        self.id = id
 
 
 def test_credential_ready_requires_both() -> None:
@@ -53,64 +56,85 @@ def test_safe_account_name_never_empty() -> None:
     assert len(dashen._safe_account_name("x" * 100, 42)) == 32
 
 
+def test_safe_account_name_appends_role_id_when_taken() -> None:
+    used = {"迁移自旧配置"}
+    name = dashen._safe_account_name("迁移自旧配置", 42, used)
+    assert name == "迁移自旧配置-42"
+    # 仍要守住后端的 32 字符上限
+    long_name = dashen._safe_account_name("x" * 40, 42, {"x" * 32})
+    assert long_name.endswith("-42") and len(long_name) <= 32
+    # 同一个名字可以重复查询，但不会自己和自己撞车
+    assert dashen._safe_account_name("迁移自旧配置", 42) == "迁移自旧配置"
+
+
 @pytest.fixture()
 def _fake_model(monkeypatch):
-    """把表模型换成内存记录器，模拟「一人一条」的读写语义。"""
+    """把表模型换成内存记录器，模拟「一人可多条 + 当前账号」的读写语义。"""
     rows: list[_Row] = []
-    calls: list[tuple] = []
 
-    def _match(row, user_id, bot_id):
-        return row.user_id == user_id and row.bot_id == bot_id
+    def _row_match(row, data):
+        return all(getattr(row, key, None) == value for key, value in data.items())
 
-    async def _select_data(user_id, bot_id):
-        calls.append(("select", user_id, bot_id))
-        return next((r for r in rows if _match(r, user_id, bot_id)), None)
+    async def _select_rows(**data):
+        return [r for r in rows if _row_match(r, data)]
 
-    async def _update_data(user_id, bot_id, **data):
-        calls.append(("update", user_id, bot_id, data))
+    async def _update_data_by_uid(uid, bot_id=None, **data):
         for row in rows:
-            if _match(row, user_id, bot_id):
-                for key, value in data.items():
-                    setattr(row, key, value)
+            if str(row.uid) != str(uid):
+                continue
+            if bot_id is not None and row.bot_id != bot_id:
+                continue
+            for key, value in data.items():
+                setattr(row, key, value)
         return 0
 
     async def _insert_data(user_id, bot_id, **data):
-        calls.append(("insert", user_id, bot_id, data))
-        rows.append(_Row(user_id, bot_id, **data))
+        rows.append(_Row(user_id=user_id, bot_id=bot_id, id=len(rows) + 1, **data))
         return 0
 
-    async def _delete_data(user_id, bot_id):
-        calls.append(("delete", user_id, bot_id))
-        rows[:] = [r for r in rows if not _match(r, user_id, bot_id)]
-        return 0
+    async def _delete_row(**data):
+        before = len(rows)
+        rows[:] = [r for r in rows if not _row_match(r, data)]
+        return 1 if len(rows) != before else 0
 
     async def _get_all_data():
         return list(rows)
 
-    monkeypatch.setattr(dashen.OverwatchDashen, "select_data", _select_data, raising=False)
-    monkeypatch.setattr(dashen.OverwatchDashen, "update_data", _update_data, raising=False)
-    monkeypatch.setattr(dashen.OverwatchDashen, "insert_data", _insert_data, raising=False)
-    monkeypatch.setattr(dashen.OverwatchDashen, "delete_data", _delete_data, raising=False)
-    monkeypatch.setattr(dashen.OverwatchDashen, "get_all_data", _get_all_data, raising=False)
-    return rows, calls
+    for name, fn in (
+        ("select_rows", _select_rows),
+        ("update_data_by_uid", _update_data_by_uid),
+        ("insert_data", _insert_data),
+        ("delete_row", _delete_row),
+        ("get_all_data", _get_all_data),
+    ):
+        monkeypatch.setattr(dashen.OverwatchDashen, name, fn, raising=False)
+    return rows
 
 
-def test_save_creates_then_updates_single_row(_fake_model) -> None:
-    rows, calls = _fake_model
+def test_save_updates_same_role_and_appends_new_one(_fake_model) -> None:
+    """同一个 role_id 再登录只更新；换了个 role_id 是**新增一条**（一人可多条）。"""
+    rows = _fake_model
 
     assert asyncio.run(dashen.save_credential("1001", "onebot", 123, "T", "扫码登录")) is True
     assert len(rows) == 1
     assert rows[0].uid == "123" and rows[0].token == "T"
+    # 第一条自动成为当前账号
+    assert rows[0].is_default == 1
 
-    # 同一个人再登录一次：应该覆盖，而不是多一行
-    assert asyncio.run(dashen.save_credential("1001", "onebot", 456, "T2", "网页登录")) is False
+    # 同一个 role_id 补 token：更新，不新增
+    assert asyncio.run(dashen.save_credential("1001", "onebot", 123, "T2", "网页登录")) is False
     assert len(rows) == 1
-    assert rows[0].uid == "456" and rows[0].token == "T2"
-    assert sum(1 for call in calls if call[0] == "insert") == 1  # 只插入过一次，第二次是 update
+    assert rows[0].token == "T2" and rows[0].note == "网页登录"
+
+    # 不同的 role_id：新增一条，且**不抢**当前账号
+    assert asyncio.run(dashen.save_credential("1001", "onebot", 456, "T3", "第二个号")) is True
+    assert len(rows) == 2
+    assert rows[1].uid == "456" and rows[1].is_default == 0
+    assert rows[0].is_default == 1
 
 
 def test_empty_token_keeps_existing(_fake_model) -> None:
-    rows, _calls = _fake_model
+    rows = _fake_model
 
     asyncio.run(dashen.save_credential("1001", "onebot", 123, "GOOD"))
     # 一次只识别到 role_id 的失败登录，不能把好 token 抹掉
@@ -119,7 +143,7 @@ def test_empty_token_keeps_existing(_fake_model) -> None:
 
 
 def test_isolated_per_user(_fake_model) -> None:
-    rows, _calls = _fake_model
+    rows = _fake_model
 
     asyncio.run(dashen.save_credential("1001", "onebot", 111, "A"))
     asyncio.run(dashen.save_credential("1002", "onebot", 222, "B"))
@@ -131,14 +155,52 @@ def test_isolated_per_user(_fake_model) -> None:
     assert (first.role_id, second.role_id) == (111, 222)
 
 
+def test_set_default_switches_only_target_row(_fake_model) -> None:
+    """切默认必须只改一行——update_data 会改到该用户所有行，那样两条都会变默认。"""
+    rows = _fake_model
+
+    asyncio.run(dashen.save_credential("1001", "onebot", 111, "A"))
+    asyncio.run(dashen.save_credential("1001", "onebot", 222, "B"))
+    switched = asyncio.run(dashen.set_default_credential("1001", "onebot", 2))
+
+    assert switched is not None and switched.role_id == 222
+    assert [(r.uid, r.is_default) for r in rows] == [("111", 0), ("222", 1)]
+    current = asyncio.run(dashen.get_credential("1001", "onebot"))
+    assert current is not None and current.role_id == 222
+
+
+def test_remove_default_promotes_next(_fake_model) -> None:
+    rows = _fake_model
+
+    asyncio.run(dashen.save_credential("1001", "onebot", 111, "A"))
+    asyncio.run(dashen.save_credential("1001", "onebot", 222, "B"))
+    removed = asyncio.run(dashen.remove_credential("1001", "onebot"))
+
+    assert removed is not None and removed.role_id == 111
+    assert [r.uid for r in rows] == ["222"]
+    assert rows[0].is_default == 1
+
+
+def test_backfill_defaults_for_legacy_rows(_fake_model) -> None:
+    """老库升级：所有行 is_default 都是 0 时，给每个用户补一个当前账号。"""
+    rows = _fake_model
+    rows.append(_Row(user_id="1001", bot_id="onebot", id=1, uid="111", token="A", is_default=0))
+    rows.append(_Row(user_id="1002", bot_id="onebot", id=2, uid="222", token="B", is_default=0))
+
+    assert asyncio.run(dashen.backfill_defaults()) == 2
+    assert all(r.is_default == 1 for r in rows)
+    # 幂等：再跑一次不应改动
+    assert asyncio.run(dashen.backfill_defaults()) == 0
+
+
 def test_save_rejects_bad_role_id(_fake_model) -> None:
-    rows, _calls = _fake_model
+    rows = _fake_model
     assert asyncio.run(dashen.save_credential("1001", "onebot", 0, "T")) is False
     assert rows == []
 
 
 def test_pool_accounts_dedupes_and_skips_tokenless(_fake_model) -> None:
-    rows, _calls = _fake_model
+    _fake_model  # 安装内存表
 
     asyncio.run(dashen.save_credential("1001", "onebot", 111, "A", "我"))
     asyncio.run(dashen.save_credential("1002", "onebot", 111, "A2", "同号"))  # 同 role_id
@@ -151,8 +213,25 @@ def test_pool_accounts_dedupes_and_skips_tokenless(_fake_model) -> None:
     assert accounts[0]["name"]
 
 
+def test_pool_accounts_makes_duplicate_notes_unique(_fake_model) -> None:
+    """备注整批同名（迁移来的旧记录就是这样）时，名字必须各自唯一。
+
+    重名会让 Overstats 启动即 ValueError，后端一次都起不来，
+    所有查询只能落到占位账号 → 401 → 用户看到「这段时间没有对局记录」。
+    """
+    _rows = _fake_model
+
+    asyncio.run(dashen.save_credential("1001", "onebot", 111, "A", "迁移自旧配置"))
+    asyncio.run(dashen.save_credential("1002", "onebot", 222, "B", "迁移自旧配置"))
+
+    accounts = asyncio.run(dashen.pool_accounts())
+    names = [a["name"] for a in accounts]
+    assert names == ["迁移自旧配置", "迁移自旧配置-222"]
+    assert len(set(names)) == len(names)
+
+
 def test_stats_counts_ready(_fake_model) -> None:
-    _rows, _calls = _fake_model
+    _rows = _fake_model
 
     asyncio.run(dashen.save_credential("1001", "onebot", 111, "A"))
     asyncio.run(dashen.save_credential("1002", "onebot", 222, ""))
@@ -160,7 +239,7 @@ def test_stats_counts_ready(_fake_model) -> None:
 
 
 def test_delete_credential(_fake_model) -> None:
-    rows, _calls = _fake_model
+    rows = _fake_model
 
     asyncio.run(dashen.save_credential("1001", "onebot", 111, "A"))
     assert asyncio.run(dashen.delete_credential("1001", "onebot")) is True
@@ -241,6 +320,21 @@ def test_format_accounts_writes_placeholder_when_empty() -> None:
     text = config_writer._format_accounts([{"name": "我", "role_id": 111, "token": "REAL"}])
     assert "REAL" in text
     assert config_writer.PLACEHOLDER_ACCOUNT["token"] not in text
+
+
+def test_format_accounts_dedupes_duplicate_names() -> None:
+    """生成的 config.py 里不能出现重名账号（后端启动时会直接退出）。"""
+    from owstats.deploy import config_writer
+
+    text = config_writer._format_accounts(
+        [
+            {"name": "迁移自旧配置", "role_id": 111, "token": "A"},
+            {"name": "迁移自旧配置", "role_id": 222, "token": "B"},
+        ]
+    )
+    names = [acc["name"] for acc in ast.literal_eval(text)]
+    assert names == ["迁移自旧配置", "迁移自旧配置-222"]
+    assert len(set(names)) == len(names)
 
 
 def test_validate_accounts_reports_pool_state() -> None:

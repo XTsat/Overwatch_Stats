@@ -29,12 +29,17 @@ async def _startup() -> None:
     重跑本插件的 ``on_core_start``，这样新表/新列在「装完插件」「点重载」时就生效，
     不用重启容器（见 owstats/schema.py 的说明）。
     """
+    from . import binding as bind_db
+    from . import dashen
     from .runtime import init_manager
     from .schema import ensure_schema
 
     try:
         await ensure_schema()
-    except Exception as exc:  # noqa: BLE001 - 建表失败也要让其余功能先起来
+        # 老库升级：多账号改造前的数据没有 is_default，这里补上（幂等）
+        await bind_db.backfill_defaults()
+        await dashen.backfill_defaults()
+    except Exception as exc:  # noqa: BLE001 - 建表/补数据失败也要让其余功能先起来
         logger.error(f"[OverwatchStats] 数据表准备失败: {exc}")
 
     manager = await init_manager()

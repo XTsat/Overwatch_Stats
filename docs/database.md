@@ -9,8 +9,8 @@
 
 | 数据 | 存哪 | 理由 |
 |---|---|---|
-| 用户 ↔ 战网 ID 绑定 | `GsData.db` 的 `overwatchbind` | 跨平台、跨 Bot 天然隔离；每用户一条 |
-| 用户 ↔ 大神凭据（role_id + token） | `GsData.db` 的 `overwatchdashen` | **一人一条**，登录互不覆盖 |
+| 用户 ↔ 战网 ID 绑定 | `GsData.db` 的 `overwatchbind` | 跨平台、跨 Bot 天然隔离；一人可多条，`is_default` 标当前账号 |
+| 用户 ↔ 大神凭据（role_id + token） | `GsData.db` 的 `overwatchdashen` | 一人可多条（一个人可能有多个网易账号），`is_default` 标当前账号 |
 | 群级偏好（进度提示、回复 @） | `data/OverwatchStats/group_config.json` | 量小、读写频繁、管理员可直接看 |
 | 锐评每日计数 | `data/OverwatchStats/ai_review_usage.json` | 按天滚动，丢了不影响正确性 |
 | 部署状态 | `data/OverwatchStats/backend_state.json` | 排障用，随部署重写 |
@@ -83,7 +83,10 @@ class OverwatchDashenAdmin(GsAdminModel):
 ## 5. 查询写法
 
 - 一律 `await` 基类方法（`select_data` / `insert_data` / `update_data` / `delete_data`），不自己拼 SQL、不开 session。
-- 「一条」语义用 `(user_id, bot_id)` 定位；需要「一人多条」时先想清楚排序与唯一性（本项目全部是一人一条）。
+- 一人多条的表（`overwatchbind` / `overwatchdashen`）：读全部用 `select_rows(user_id=..., bot_id=...)`，
+  排序固定为「`is_default` 在前、其次 `id` 升序」，指令里的序号就按这个顺序；当前账号 = 排序后的第一条。
+- 改单行**必须**用 `update_data_by_uid(uid, bot_id, **data)` 或 `delete_row(**data)`；
+  ⚠️ `update_data(user_id, bot_id, **data)` 会更新该用户的**全部行**，多行表里用它等于数据事故。
 - 跨 ORM 边界时转成 `@dataclass(frozen=True)` 快照（见 `DashenCredential`），不要把 row 对象传到别的层。
 - 数据库异常要兜住：读失败记 `warning` 并当「没有数据」处理还是当「查询失败」处理，取决于是不是会导致误判（例：`_check_uid_belongs` 失败按「不通过」处理，宁可拒绝）。
 
