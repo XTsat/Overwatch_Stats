@@ -91,6 +91,10 @@ def maintenance_message(ev: Event) -> str | None:
 
 async def send_progress(bot: Bot, ev: Event, text: str) -> None:
     """处理中的进度提示；配置成 none 时不发。"""
+    from .commands.group_config import get_group_option
+
+    if not get_group_option(str(ev.group_id or ""), "progress"):
+        return
     style = str(cfg.get_config("progress_style") or "emoji")
     if style == "none":
         return

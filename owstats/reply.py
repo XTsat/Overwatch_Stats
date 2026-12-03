@@ -20,12 +20,22 @@ from . import config as cfg
 _COMPRESS_MAX_SIDE = 1600
 
 
+def _should_at(ev: Event) -> bool:
+    """@ 人的最终判定：群级开关优先，其次全局默认。"""
+    from .commands.group_config import get_group_option
+
+    group_id = str(ev.group_id or "")
+    if group_id:
+        return get_group_option(group_id, "at_sender")
+    return bool(cfg.get_config("reply_at_sender"))
+
+
 async def send_text(bot: Bot, ev: Event, text: str) -> None:
     """发送一条文本。"""
     if not text:
         return
     try:
-        await bot.send(text, at_sender=bool(cfg.get_config("reply_at_sender")))
+        await bot.send(text, at_sender=_should_at(ev))
     except Exception as exc:  # noqa: BLE001 - 发送失败不能影响后续指令
         logger.error(f"[OverwatchStats] 文本发送失败: {exc}")
 
@@ -48,7 +58,7 @@ async def send_image(bot: Bot, ev: Event, data: bytes, at_sender: bool = False) 
     try:
         await bot.send(
             MessageSegment.image(payload),
-            at_sender=at_sender or bool(cfg.get_config("reply_at_sender")),
+            at_sender=at_sender or _should_at(ev),
         )
     except Exception as exc:  # noqa: BLE001
         logger.error(f"[OverwatchStats] 图片发送失败({len(data)} bytes): {exc}")

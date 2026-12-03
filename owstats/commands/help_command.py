@@ -51,3 +51,26 @@ ow维护 开|关
 @sv_ow_help.on_fullmatch(("帮助", "help"), block=True)
 async def ow_help(bot: Bot, ev: Event):
     await send_text(bot, ev, HELP_TEXT)
+
+QUICK_GUIDE = """📌 快速指南
+
+🔗 ow绑定 昵称#12345
+📊 ow今日 · ow昨日 · ow本周 · ow赛季
+📈 ow数据 · ow对局 · ow单局
+💪 ow快速强度 · ow竞技强度
+☁️ ow快速云图 · ow竞技云图 · ow地图云图
+📖 ow百科 英雄名 · ow威能 英雄名
+📋 全部功能发 ow帮助
+
+💡 大部分指令都能带「战网ID」查别人，不用重新绑定
+"""
+
+
+@sv_ow_help.on_fullmatch("速查", block=True)
+async def ow_quick_guide(bot: Bot, ev: Event):
+    await send_text(bot, ev, QUICK_GUIDE)
+
+
+@sv_ow_help.on_fullmatch("全部", block=True)
+async def ow_all_commands(bot: Bot, ev: Event):
+    await send_text(bot, ev, HELP_TEXT)

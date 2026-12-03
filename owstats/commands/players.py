@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import time
 from typing import Any
 
+import httpx
 from gsuid_core.bot import Bot
 from gsuid_core.logger import logger
 from gsuid_core.models import Event
@@ -30,14 +33,10 @@ def _hero_key(ev: Event) -> str:
 
 
 def _remember_hero(ev: Event, hero: str) -> None:
-    import time
-
     _hero_context[_hero_key(ev)] = (hero, time.time() + _HERO_CONTEXT_TTL)
 
 
 def _get_hero(ev: Event) -> str:
-    import time
-
     item = _hero_context.get(_hero_key(ev))
     if item and item[1] > time.time():
         return item[0]
@@ -174,7 +173,6 @@ async def _match_detail(
 
 
 async def _post_json(url: str, payload: dict[str, Any]) -> dict[str, Any] | None:
-    import httpx
 
     for attempt in (1, 2):
         try:
@@ -184,16 +182,12 @@ async def _post_json(url: str, payload: dict[str, Any]) -> dict[str, Any] | None
                 data = resp.json()
                 return data if isinstance(data, dict) else None
             if attempt == 1 and resp.status_code in (429, 500, 502, 503, 504):
-                import asyncio
-
                 logger.warning(f"[OverwatchStats] 单局详细瞬时错误 {resp.status_code}，10 秒后重试")
                 await asyncio.sleep(10)
                 continue
             return None
         except Exception as exc:  # noqa: BLE001
             if attempt == 1:
-                import asyncio
-
                 logger.warning(f"[OverwatchStats] 单局详细请求异常，10 秒后重试: {exc}")
                 await asyncio.sleep(10)
                 continue
@@ -204,7 +198,6 @@ async def _post_json(url: str, payload: dict[str, Any]) -> dict[str, Any] | None
 
 async def _load_reply_image(item: Any) -> bytes | None:
     """把后端 replies 里的一项解析成图片字节（base64 / 相对路径 / http）。"""
-    import httpx
 
     raw = ""
     if isinstance(item, dict):
