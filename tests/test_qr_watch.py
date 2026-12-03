@@ -10,7 +10,6 @@ import asyncio
 
 import pytest
 
-from owstats import config as cfg
 from owstats.commands import qr
 from owstats.web import qr_login
 
@@ -70,7 +69,10 @@ def _clean(monkeypatch):
     monkeypatch.setattr(gss, "active_bot", {"onebot": _ActiveBot(sent)}, raising=False)
     qr._sessions.clear()
     qr._watchers.clear()
-    monkeypatch.setattr(cfg, "save_dashen_account", lambda *a, **k: True)
+    async def _fake_persist(*args, **kwargs):
+        return True
+
+    monkeypatch.setattr(qr.pool, "persist_login", _fake_persist)
     yield sent
     qr._sessions.clear()
     qr._watchers.clear()
@@ -102,14 +104,14 @@ def test_expired_sends_message(_clean) -> None:
 def test_save_failure_still_notifies(_clean, monkeypatch) -> None:
     """写配置抛异常时必须告诉用户，不能静默死掉。"""
 
-    def _boom(*args, **kwargs):
-        raise RuntimeError("磁盘只读")
+    async def _boom(*args, **kwargs):
+        raise RuntimeError("数据库只读")
 
-    monkeypatch.setattr(cfg, "save_dashen_account", _boom)
+    monkeypatch.setattr(qr.pool, "persist_login", _boom)
     session = _session("done", role_id=123, ds_token="T")
     asyncio.run(qr._watch(_Bot(), _Ev(), session))
     assert len(_clean) == 1
-    assert "写入配置失败" in _clean[0]
+    assert "写入数据库失败" in _clean[0]
 
 
 def test_unexpected_exception_still_notifies(_clean, monkeypatch) -> None:

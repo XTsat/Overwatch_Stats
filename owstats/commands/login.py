@@ -4,7 +4,7 @@
 
 1. ``ow扫码``：无头浏览器里扫二维码，自动识别 role_id 并取 token（最省事）；
 2. ``ow登录``：给一个网页链接，页面内提供扫码、手机号密码、控制台脚本三种方式；
-3. 配置页手动填 role_id + token。
+3. 登录页里手动粘贴 role_id + token。
 """
 
 from __future__ import annotations
@@ -92,7 +92,7 @@ async def ow_login(bot: Bot, ev: Event):
     """发一条包含多种登录方式的提示，并把网页链接（或二维码）发出去。"""
     from .. import config as cfg
 
-    token = create_session(str(ev.user_id))
+    token = create_session(str(ev.user_id), str(ev.bot_id))
     url = build_login_url(await public_base(), token)
     ttl_min = max(1, int(int(cfg.get_config("login_ttl_seconds") or 600) // 60))
 
@@ -100,15 +100,15 @@ async def ow_login(bot: Bot, ev: Event):
         "🔑 大神账号登录 · 任选一种",
         "",
         "① 群里扫码：发 ow扫码，用大神 App 扫一下，"
-        "插件会自动识别 role_id 并写回配置。",
+        "插件会自动识别 role_id 并记到你自己名下。",
         "",
         f"② 打开登录页（{ttl_min} 分钟内有效、只能用一次），里面三种方式任选：",
-        "   · 页面内扫码：点「获取二维码」，扫完自动写入",
+        "   · 页面内扫码：点「获取二维码」，扫完自动记到你的账号",
         "   · 手机号 + 密码：插件代你登录，成功后自动写入",
         "   · 自己登录后跑脚本：你在浏览器登录，用控制台脚本把凭据带回",
         url,
         "",
-        "③ 手动填：网页控制台 → 插件配置 → OverwatchStats → 「大神账号」。",
+        "③ 手动填：打开上面的登录页，把 role_id 与 token 粘贴进去。",
     ]
 
     if bool(cfg.get_config("login_send_qr")):

@@ -95,12 +95,14 @@ class QrSession:
     """一次扫码登录会话。状态由后台线程更新，主线程只读。"""
 
     user_id: str
+    bot_id: str = ""
     qr_image: bytes = b""
     status: str = "waiting"          # waiting / scanned / done / failed / expired
     message: str = "请用大神 App 扫码"
     role_id: int = 0
     ds_token: str = ""
     role_id_source: str = ""          # api / localStorage / token / 手动
+    saved: bool = False               # 是否已落库（轮询接口会被反复调用，防止重复写）
     created_at: float = field(default_factory=time.time)
     _thread: threading.Thread | None = None
     _cancel: threading.Event = field(default_factory=threading.Event)
@@ -482,13 +484,13 @@ def resolve_and_fetch_token(page: Any, role_id: int = 0) -> dict[str, Any]:
     return {"token": "", "role_id": candidates[0], "source": "", "error": last_raw or "（无响应）"}
 
 
-def start(user_id: str, role_id: int = 0, timeout: float = QR_TTL) -> QrSession:
+def start(user_id: str, role_id: int = 0, timeout: float = QR_TTL, bot_id: str = "") -> QrSession:
     """起一个扫码会话：同步打开浏览器并抓到二维码，返回带图片的会话。
 
     浏览器会留在后台线程里继续轮询，直到扫码完成、超时或被取消。
     ``role_id`` 可留 0：登录成功后会自动识别，识别不到才置为失败并提示手填。
     """
-    session = QrSession(user_id=user_id, role_id=role_id)
+    session = QrSession(user_id=user_id, bot_id=str(bot_id), role_id=role_id)
     ready = threading.Event()
     error: list[BaseException] = []
 
@@ -616,14 +618,7 @@ def start(user_id: str, role_id: int = 0, timeout: float = QR_TTL) -> QrSession:
                 if not token:
                     best = confirmed_id or 0
                     session.role_id = best
-                    if best > 0:
-                        try:
-                            from .. import config as cfg
-
-                            cfg.save_dashen_account(best, "", note="扫码识别，待补 token")
-                            logger.info(f"[OverwatchStats] 已保存 role_id={best}（token 待补）")
-                        except Exception as exc:  # noqa: BLE001 - 存不下不影响报错
-                            logger.warning(f"[OverwatchStats] 保存 role_id 失败: {exc}")
+                    # role_id 的落库放在 async 侧（写数据库要走事件循环，线程里不能直接写）
                     session.status = "failed"
                     if "NOT_LOGGED_IN" in last_raw:
                         session.message = (
@@ -633,7 +628,7 @@ def start(user_id: str, role_id: int = 0, timeout: float = QR_TTL) -> QrSession:
                     elif "签名无效" in last_raw or '"code":825' in last_raw:
                         session.message = (
                             f"已识别到 role_id={best or '（未知）'}，但大神接口拒绝网页端签名（code 825）。\n"
-                            "token 需要在**大神 App** 里取一次，然后填到插件配置的「大神账号」里。"
+                            "token 需要在**大神 App** 里取一次，再发「ow登录」按页面提示补进来。"
                         )
                     else:
                         session.message = (
@@ -683,6 +678,15 @@ from gsuid_core.web_app import app  # noqa: E402
 _web_sessions: dict[str, QrSession] = {}
 
 
+def _invalidate_link(auth: str) -> None:
+    """凭据一旦完整落库，一次性登录链接立即作废。"""
+    from .login import _sessions as _login_sessions
+
+    link = _login_sessions.get(auth)
+    if link is not None:
+        link.done = True
+
+
 @app.post("/api/overwatchstats/qr/start")
 async def ow_qr_web_start(request: Request) -> JSONResponse:
     """在网页里起一次扫码登录，返回二维码 base64。"""
@@ -695,14 +699,18 @@ async def ow_qr_web_start(request: Request) -> JSONResponse:
     except Exception:  # noqa: BLE001 - 空请求体也允许
         payload = {}
     auth = str(payload.get("auth") or "")
-    if _session_or_none(auth) is None:
+    login_session = _session_or_none(auth)
+    if login_session is None:
         return JSONResponse({"ok": False, "message": "链接已失效，请重新发送 ow登录"}, status_code=410)
 
     old = _web_sessions.get(auth)
     if old is not None and not old.finished:
         old.cancel()
     try:
-        session = await __import__("asyncio").to_thread(start, auth, 0)
+        # 会话必须带上真实 user_id / bot_id：凭据要落到「谁的」名下，不能用链接 token 顶替
+        session = await __import__("asyncio").to_thread(
+            lambda: start(login_session.user_id, 0, bot_id=login_session.bot_id)
+        )
     except LoginUnavailable as exc:
         return JSONResponse({"ok": False, "message": str(exc)}, status_code=503)
     except Exception as exc:  # noqa: BLE001 - 浏览器异常要给出可读原因
@@ -720,20 +728,26 @@ async def ow_qr_web_start(request: Request) -> JSONResponse:
 
 @app.get("/api/overwatchstats/qr/status")
 async def ow_qr_web_status(auth: str = "") -> JSONResponse:
-    """查询网页扫码进度；成功后写配置。"""
-    from .. import config as cfg
+    """查询网页扫码进度；成功后写进**发起人自己**的凭据。"""
+    from .. import pool
 
     session = _web_sessions.get(auth)
     if session is None:
         return JSONResponse({"ok": False, "message": "没有进行中的扫码"}, status_code=404)
     body = {"ok": True, **session.snapshot()}
-    if session.status == "done" and session.ds_token:
+    if session.role_id > 0 and not session.saved:
+        note = "扫码登录" if session.ds_token else "扫码识别 role_id，待补 token"
         try:
-            added = cfg.save_dashen_account(session.role_id, session.ds_token, note="扫码登录")
+            created = await pool.persist_login(
+                session.user_id, session.bot_id, session.role_id, session.ds_token, note=note
+            )
+            session.saved = True
             body["saved"] = True
-            body["added"] = added
-        except Exception as exc:  # noqa: BLE001 - 写配置失败要告诉页面
-            logger.error(f"[OverwatchStats] 网页扫码结果写入配置失败: {exc}")
+            body["added"] = created
+            if session.ds_token:
+                _invalidate_link(auth)
+        except Exception as exc:  # noqa: BLE001 - 写库失败要告诉页面
+            logger.error(f"[OverwatchStats] 网页扫码结果写入数据库失败: {exc}")
             body["saved"] = False
-            body["message"] = "拿到 token 了，但写入配置失败，请查看 GsCore 日志"
+            body["message"] = "拿到 role_id 了，但写入数据库失败，请查看 GsCore 日志"
     return JSONResponse(body)

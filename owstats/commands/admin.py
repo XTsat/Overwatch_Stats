@@ -11,6 +11,7 @@ from gsuid_core.models import Event
 from gsuid_core.sv import SV
 
 from .. import config as cfg
+from .. import dashen
 from ..args import tokenize
 from ..reply import send_text
 from ..runtime import get_manager
@@ -37,15 +38,14 @@ async def ow_deploy(bot: Bot, ev: Event):
     await send_text(bot, ev, f"{icon} {result.message}")
 
 
-def _dashen_state() -> str:
-    """区分三种状态，避免用户看到「已配置」却查不出数据。"""
-    if cfg.has_dashen_accounts():
-        return "已配置（role_id + token 齐全）"
-    if cfg.has_dashen_role_id():
-        role = cfg.get_dashen_accounts(require_token=False)
-        rid = role[0]["role_id"] if role else "?"
-        return f"已识别 role_id {rid}，但缺 token（查战绩前需要补上）"
-    return "未配置（查战绩前需要补上）"
+async def _dashen_state() -> str:
+    """按数据库里的个人凭据汇总，避免用户看到「已配置」却查不出数据。"""
+    total, ready = await dashen.stats()
+    if ready:
+        return f"已登录 {total} 人，其中 {ready} 个凭据可用"
+    if total:
+        return f"已登录 {total} 人，但都缺 token（赛季总结还查不了）"
+    return "还没有人登录（用户发 ow扫码 即可，一人一条）"
 
 
 @sv_ow_admin.on_fullmatch("后端状态", block=True)
@@ -63,7 +63,7 @@ async def ow_status(bot: Bot, ev: Event):
         f"• 进程：{'运行中' if status.process_alive else '未运行'}"
         + (f"（pid {status.process_pid}）" if status.process_pid else ""),
         f"• 版本：{status.git_commit}",
-        "• 大神账号：" + _dashen_state(),
+        "• 大神账号：" + await _dashen_state(),
     ]
     if status.last_error:
         lines.append(f"• 最近错误：{status.last_error}")
@@ -190,6 +190,16 @@ async def ow_ping(bot: Bot, ev: Event):
     await send_text(bot, ev, f"{'✅ 后端可达' if ok else '❌ 后端不可达'}：{base}")
 
 
+@sv_ow_admin.on_fullmatch("账号同步", block=True)
+async def ow_sync_accounts(bot: Bot, ev: Event):
+    """把数据库里的个人凭据重新物化进后端账号池（查别人时用得上）。"""
+    from ..pool import sync_backend_pool
+
+    await send_text(bot, ev, "⏳ 正在把数据库里的账号同步到后端账号池…")
+    summary = await sync_backend_pool(restart_when_empty=True, reason="手动同步")
+    await send_text(bot, ev, f"✅ {summary}")
+
+
 @sv_ow_admin.on_fullmatch("管理帮助", block=True)
 async def ow_admin_help(bot: Bot, ev: Event):
     await send_text(
@@ -202,6 +212,7 @@ ow后端更新      拉取最新代码并重启
 ow后端停止 / ow后端重启
 ow后端部署日志 / ow后端日志
 ow后端连通      探测后端是否可达
+ow账号同步      把数据库里的个人账号同步进后端账号池
 ow维护 开|关    临时关闭普通用户查询
 ow封禁 / ow解封 <用户ID> <指令名>
 ow黑名单        查看生效中的封禁

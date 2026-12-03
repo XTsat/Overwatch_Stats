@@ -74,7 +74,23 @@ class _MessageSegment:
 
 
 _module("gsuid_core.segment", MessageSegment=_MessageSegment)
-_module("gsuid_core.sv", SV=_Any, Plugins=_Any)
+class _SV:
+    """SV 的桩：注册装饰器原样返回被装饰函数，这样指令实现可以直接单测。"""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        pass
+
+    def __getattr__(self, name: str):
+        def _decorator(*args: Any, **kwargs: Any):
+            def _wrap(func: Any) -> Any:
+                return func
+
+            return _wrap
+
+        return _decorator
+
+
+_module("gsuid_core.sv", SV=_SV, Plugins=_Any)
 _module("gsuid_core.server", on_core_start=lambda *a, **k: (lambda f: f), on_core_start_before=lambda *a, **k: (lambda f: f))
 class _FakeApp:
     """FastAPI app 的桩：记录注册的路由装饰器即可。"""

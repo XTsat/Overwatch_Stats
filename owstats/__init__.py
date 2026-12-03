@@ -25,6 +25,7 @@ Plugins(
 async def _startup() -> None:
     """启动后：建表、初始化部署管理器、按配置准备后端。"""
     from .binding import OverwatchBind  # noqa: F401 - import 即把表登记进 metadata
+    from .dashen import OverwatchDashen  # noqa: F401 - 同上，用户级大神凭据表
     from .runtime import init_manager
 
     manager = await init_manager()

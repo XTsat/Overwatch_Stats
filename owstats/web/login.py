@@ -12,7 +12,7 @@ GsCore 的域名下，既没有这个模块，跨域 fetch 也带不上 ds.163.c
 2. **网页登录**（``ow登录``）：给出一个链接，页面里展示「复制这段脚本 → 在
    ds.163.com 控制台粘贴」的完整步骤，脚本在大神自己的页面里跑，签名与 cookie
    都合法，结果 POST 回插件；
-3. **手动填**：配置页「大神账号」直接填 role_id + token。
+3. **手动填**：页面上直接粘贴 role_id + token（最终都落到你自己的账号下）。
 
 链接地址可通过配置 ``login_url`` 自定义（仿 XutheringWavesUID 的 WavesLoginUrl），
 留空则用 Core 的 HOST/PORT 并探测公网 IP。
@@ -47,6 +47,7 @@ def _ttl() -> float:
 @dataclass
 class LoginSession:
     user_id: str
+    bot_id: str = ""
     created_at: float = field(default_factory=time.time)
     done: bool = False
     message: str = ""
@@ -61,11 +62,15 @@ def _purge() -> None:
         _sessions.pop(key, None)
 
 
-def create_session(user_id: str) -> str:
-    """新建一次性登录会话，返回可拼进 URL 的 token。"""
+def create_session(user_id: str, bot_id: str = "") -> str:
+    """新建一次性登录会话，返回可拼进 URL 的 token。
+
+    ``bot_id`` 一并记下：凭据要按 ``(user_id, bot_id)`` 落到数据库，
+    光有 user_id 在同一个 QQ 号挂多个 bot 时会串。
+    """
     _purge()
     token = secrets.token_urlsafe(24)
-    _sessions[token] = LoginSession(user_id=user_id)
+    _sessions[token] = LoginSession(user_id=user_id, bot_id=str(bot_id))
     return token
 
 
@@ -295,7 +300,7 @@ _LOGIN_HTML = """<!doctype html>
       <strong>方式一 · 扫码登录（推荐）</strong>
       <div class="sub" style="margin:6px 0 10px">
         用<b>大神 App</b> 扫下面的码，在手机上点「确认登录」即可。
-        插件会自动识别 role_id 并换 token 写回配置，不用填任何东西。
+        插件会自动识别 role_id 并换 token，记到你自己名下，不用填任何东西。
       </div>
       <div class="row">
         <button id="qr-go">获取二维码</button>
@@ -377,10 +382,11 @@ _LOGIN_HTML = """<!doctype html>
   </div>
 
   <div class="card">
-    <strong>方式四 · 手动填</strong>
+    <strong>说明 · role_id 与 token 从哪来</strong>
     <div class="sub" style="margin-top:6px">
-      网页控制台 → 插件配置 → OverwatchStats → 「大神账号」直接填 role_id 与 token。
-      role_id 取法：充值中心 → 守望先锋 → <code>F12</code> → <code>Network</code> → 搜 <code>&amp;role_id</code>。
+      方式一 / 方式三会自动识别 role_id；token 需要在大神 App 里取一次（网页端签名会被拒）。<br>
+      自己找 role_id：充值中心 → 守望先锋 → <code>F12</code> → <code>Network</code> → 搜 <code>&amp;role_id</code>。<br>
+      提交之后凭据会记到<strong>你自己</strong>名下，和扫码登录完全等价。
     </div>
   </div>
 </div>
@@ -460,8 +466,8 @@ async function pollQr() {
       stopQrPoll();
       document.getElementById('qr-wrap').style.display = 'none';
       qrOut(j.saved === false
-        ? '❌ ' + (j.message || '拿到 token 但写入配置失败')
-        : '✅ 登录成功！role_id ' + j.role_id + ' 与 token 已写入配置，可以回群里查战绩了。', 'ok');
+        ? '❌ ' + (j.message || '拿到 token 但写入数据库失败')
+        : '✅ 登录成功！role_id ' + j.role_id + ' 与 token 已记到你的账号下，可以回群里查战绩了。', 'ok');
       return;
     }
     if (j.status === 'failed' || j.status === 'expired') {
@@ -528,8 +534,8 @@ async function pollPwd() {
       stopPwdPoll();
       document.getElementById('pwd-cap-wrap').style.display = 'none';
       pwdOut(j.saved === false
-        ? '❌ ' + (j.message || '拿到 token 但写入配置失败')
-        : '✅ 登录成功！role_id ' + j.role_id + ' 与 token 已写入配置，可以回群里查战绩了。', 'ok');
+        ? '❌ ' + (j.message || '拿到 token 但写入数据库失败')
+        : '✅ 登录成功！role_id ' + j.role_id + ' 与 token 已记到你的账号下，可以回群里查战绩了。', 'ok');
       return;
     }
     if (j.status === 'failed' || j.status === 'expired') {
@@ -608,7 +614,7 @@ document.getElementById('submit').addEventListener('click', async () => {
       body: JSON.stringify({ auth: AUTH, role_id: roleId, token }),
     });
     const rj = await resp.json();
-    if (rj.ok) out('✅ 已保存 role_id=' + rj.role_id + '，可以关掉这个页面回群里查战绩了。', 'ok');
+    if (rj.ok) out('✅ 已保存 role_id=' + rj.role_id + ' 到你的账号，可以关掉这个页面回群里查战绩了。', 'ok');
     else out('❌ 提交失败：' + (rj.message || '未知错误'), 'err');
   } catch (e) {
     out('❌ 提交失败：' + e, 'err');
@@ -660,7 +666,7 @@ async def ow_login_status(auth: str = "") -> JSONResponse:
 
 @app.post("/api/overwatchstats/login/submit")
 async def ow_login_submit(request: Request) -> JSONResponse:
-    """接收页面回传的 role_id / token，写进「大神账号」配置。"""
+    """接收页面回传的 role_id / token，写进**发起人自己**的大神账号（数据库）。"""
     try:
         payload: dict[str, Any] = await request.json()
     except ValueError:
@@ -677,11 +683,13 @@ async def ow_login_submit(request: Request) -> JSONResponse:
     if role_id <= 0 or not token:
         return JSONResponse({"ok": False, "message": "role_id 与 token 都不能为空"}, status_code=400)
 
+    from .. import pool
+
     try:
-        added = cfg.save_dashen_account(role_id, token, note="网页登录")
-    except Exception as exc:  # noqa: BLE001 - 写配置失败要明确回给页面
-        logger.error(f"[OverwatchStats] 网页登录写配置失败: {exc}")
-        return JSONResponse({"ok": False, "message": f"写配置失败: {exc}"}, status_code=500)
+        added = await pool.persist_login(session.user_id, session.bot_id, role_id, token, note="网页登录")
+    except Exception as exc:  # noqa: BLE001 - 写库失败要明确回给页面
+        logger.error(f"[OverwatchStats] 网页登录写数据库失败: {exc}")
+        return JSONResponse({"ok": False, "message": f"写入数据库失败: {exc}"}, status_code=500)
     session.done = True
     session.message = f"role_id {role_id}"
     # 不记录 token 本身

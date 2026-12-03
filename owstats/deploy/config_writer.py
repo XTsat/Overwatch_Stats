@@ -4,8 +4,8 @@ Overstats 的 config/config.py 是纯 Python 文件，loader.py 仅对 host/port
 支持环境变量覆盖，DASHEN_ACCOUNTS 必须写入文件。因此采用直接生成完整 config.py 的策略：
 从 AstrBot 配置读取用户填写的值，程序化生成合法的 Python 配置文件并覆盖写入。
 
-账号来源两处：`基础` 的账号列表，以及可选的 `dashen_accounts_bulk` 批量导入文本
-（JSON 数组或每行 name,role_id,token）。
+账号来源：数据库里各用户自己的凭据，由 DeployManager 汇总后以 `dashen_accounts`
+注入（配置页已不再保存账号）。
 """
 from __future__ import annotations
 
@@ -87,219 +87,37 @@ ANALYSIS_PERSONA_PROMPT = {persona_prompt!r}
 '''
 
 
-def _parse_bulk_accounts(bulk_text: str) -> list[dict]:
-    """从文本批量解析大神账号。
-
-    支持两种格式（自动检测）：
-
-    **1. JSON 格式**（推荐，可直接粘贴 Overstats 原版 DASHEN_ACCOUNTS 数组）：
-        [
-            {"name": "account-1", "role_id": 123456789, "token": "xxx"},
-            {"name": "account-2", "role_id": 987654321, "token": "yyy"}
-        ]
-
-    也支持不完整的数组片段（自动补全括号）：
-        {
-            "name": "account-1",
-            "role_id": 123456789,
-            "token": "xxx",
-        },
-        {
-            "name": "account-2",
-            "role_id": 987654321,
-            "token": "yyy",
-        }
-
-    **2. 纯文本格式**（每行一条，逗号/制表符/竖线分隔）：
-        account-1,123456789,xxx
-        account-2,987654321,yyy
-
-    Args:
-        bulk_text: 多行文本
-
-    Returns:
-        账号字典列表
-    """
-    if not bulk_text or not bulk_text.strip():
-        return []
-
-    text = bulk_text.strip()
-
-    # 检测 JSON 格式（含 { 或 [ 开头，或包含 "role_id" 关键词）
-    is_json = (
-        text[0] in "{["
-        or '"role_id"' in text
-        or "'role_id'" in text
-    )
-
-    if is_json:
-        return _parse_bulk_json(text)
-
-    # 纯文本格式
-    return _parse_bulk_lines(text)
-
-
-def _parse_bulk_json(text: str) -> list[dict]:
-    """解析 JSON 格式的批量账号。
-
-    自动处理常见粘贴格式：
-    - 完整数组 [...]
-    - 数组片段 {...},{...}（自动补全外层 [ ]）
-    - 单个对象 {...}
-    - 带尾逗号的片段（自动清理）
-    """
-    import json
-    import re
-
-    accounts: list[dict] = []
-    text = text.strip()
-
-    # 清理常见粘贴问题：去掉首尾多余的逗号
-    text = text.strip().strip(",").strip()
-
-    # 尝试直接解析（完整数组或单对象）
-    for candidate in [text, f"[{text}]"]:
-        try:
-            data = json.loads(candidate)
-            if isinstance(data, list):
-                for item in data:
-                    if isinstance(item, dict):
-                        accounts.append(item)
-                if accounts:
-                    break
-            elif isinstance(data, dict):
-                accounts.append(data)
-                break
-        except (json.JSONDecodeError, ValueError):
-            continue
-
-    if not accounts:
-        # 直接解析失败，逐个提取 {...} 对象（处理尾逗号、前导空格等）
-        # 用正则匹配花括号内的内容（非贪婪，支持多行）
-        obj_pattern = re.compile(r'\{[^{}]*\}', re.DOTALL)
-        for match in obj_pattern.finditer(text):
-            obj_str = match.group(0)
-            # 清理对象内尾逗号（如 {"a": 1,} -> {"a": 1}）
-            obj_str_clean = re.sub(r',\s*}', '}', obj_str)
-            obj_str_clean = re.sub(r',\s*]', ']', obj_str_clean)
-            try:
-                item = json.loads(obj_str_clean)
-                if isinstance(item, dict):
-                    accounts.append(item)
-            except (json.JSONDecodeError, ValueError):
-                continue
-
-    if not accounts:
-        logger.warning("[OverstatsDeploy] JSON 格式账号解析失败，未提取到任何账号")
-
-    return accounts
-
-
-def _parse_bulk_lines(text: str) -> list[dict]:
-    """解析纯文本格式的批量账号，每行一条。
-
-    格式：名称,role_id,token（逗号/制表符/竖线分隔）
-    """
-    accounts: list[dict] = []
-    for line_num, raw_line in enumerate(text.splitlines(), 1):
-        line = raw_line.strip()
-        if not line or line.startswith("#"):
-            continue
-
-        parts = None
-        for sep in (",", "\t", "|"):
-            if sep in line:
-                parts = [p.strip() for p in line.split(sep, 2)]
-                break
-        if not parts or len(parts) < 2:
-            logger.warning(f"[OverstatsDeploy] 批量账号第 {line_num} 行格式错误，跳过: {raw_line[:50]}")
-            continue
-
-        name = parts[0] or f"account_{line_num}"
-        try:
-            role_id = int(parts[1])
-        except (TypeError, ValueError):
-            logger.warning(f"[OverstatsDeploy] 批量账号第 {line_num} 行 role_id 非数字，跳过: {parts[1]}")
-            continue
-        token = parts[2] if len(parts) >= 3 else ""
-
-        if role_id <= 0 or not token:
-            logger.warning(f"[OverstatsDeploy] 批量账号第 {line_num} 行无效（role_id<=0 或 token 为空），跳过")
-            continue
-
-        accounts.append({"name": name, "role_id": role_id, "token": token})
-
-    return accounts
-
-
-def _merge_accounts(webui_accounts: list[dict] | None, bulk_accounts: list[dict]) -> list[dict]:
-    """合并 WebUI 账号与批量文本账号，按 role_id 去重。
-
-    优先级：批量文本账号 > WebUI 账号（role_id 相同时以批量账号为准）。
-
-    Args:
-        webui_accounts: AstrBot WebUI template_list 配置的账号
-        bulk_accounts: 从文本批量配置解析的账号
-
-    Returns:
-        合并去重后的账号列表
-    """
-    merged: list[dict] = []
-    seen_role_ids: set[int] = set()
-
-    # 批量账号优先
-    for acc in bulk_accounts:
-        if not isinstance(acc, dict):
-            continue
-        try:
-            role_id = int(acc.get("role_id", 0))
-        except (TypeError, ValueError):
-            role_id = 0
-        if role_id > 0 and role_id not in seen_role_ids:
-            seen_role_ids.add(role_id)
-            merged.append(acc)
-
-    # WebUI 账号补充（去重）
-    for acc in (webui_accounts or []):
-        if not isinstance(acc, dict):
-            continue
-        try:
-            role_id = int(acc.get("role_id", 0))
-        except (TypeError, ValueError):
-            role_id = 0
-        if role_id > 0 and role_id not in seen_role_ids:
-            seen_role_ids.add(role_id)
-            merged.append(acc)
-
-    return merged
-
-
 def _collect_accounts(config: dict) -> list[dict]:
-    """汇总大神账号：配置面板的账号列表 + 可选的批量导入文本，按 role_id 去重。
+    """取后端账号池：由部署管理器从数据库物化后注入到 ``dashen_accounts``。
 
-    批量文本重复时以它为准（通常是后来批量补的）；任一步解析不出有效条目
-    都不报错，继续用另一来源兜底。
+    账号不再来自配置页（那里已删除该项），而是每个用户各自登录后存进数据库，
+    由 ``DeployManager.backend_config()`` 汇总成这个形状传进来。
+    这里只做去重与有效性过滤，不碰存储。
     """
-    # 可重复组读回来是 {字段名: GsConfig 对象}，这里先抹平成纯值再参与合并，
-    # 否则 int(acc.get("role_id")) 会拿到对象、账号被静默丢弃。
-    webui_accounts = [
-        {k: getattr(v, "data", v) for k, v in acc.items()}
-        for acc in (config.get("dashen_accounts", []) or [])
-        if isinstance(acc, dict)
-    ]
-
-    bulk_text = str(config.get("dashen_accounts_bulk", "") or "")
-    if bulk_text.strip():
-        bulk_accounts = _parse_bulk_accounts(bulk_text)
-        if bulk_accounts:
-            merged = _merge_accounts(webui_accounts, bulk_accounts)
-            logger.info(
-                f"[OverstatsDeploy] 账号合并: 批量文本 {len(bulk_accounts)} 条 + "
-                f"配置面板 {len(webui_accounts)} 条 → 去重后 {len(merged)} 条"
-            )
-            return merged
-        logger.warning("[OverstatsDeploy] 批量账号文本解析无有效账号，仅使用面板配置的账号")
-    return _merge_accounts(webui_accounts, [])
+    raw = config.get("dashen_accounts", []) or []
+    accounts: list[dict] = []
+    seen: set[int] = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        # 兼容可重复组读回来的 {字段: GsConfig} 形态（历史数据/手工调用时可能出现）
+        plain = {k: getattr(v, "data", v) for k, v in item.items()}
+        try:
+            role_id = int(plain.get("role_id", 0))
+        except (TypeError, ValueError):
+            role_id = 0
+        token = str(plain.get("token") or "").strip()
+        if role_id <= 0 or not token or role_id in seen:
+            continue
+        seen.add(role_id)
+        accounts.append(
+            {
+                "name": str(plain.get("name") or f"ow{role_id}"),
+                "role_id": role_id,
+                "token": token,
+            }
+        )
+    return accounts
 
 
 def _format_accounts(accounts: list[dict] | None) -> str:
@@ -597,5 +415,5 @@ def validate_accounts(config: dict) -> tuple[bool, str]:
     )
 
     if valid_count == 0:
-        return False, "还没有可用的大神账号：请在「基础 → 大神账号」添加一条，填好 role_id 和 token"
+        return False, "还没有可用的大神账号：用户发 ow扫码 登录后即自动进入账号池"
     return True, f"已配置 {valid_count} 个有效账号"

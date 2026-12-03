@@ -31,7 +31,7 @@ UI_STATE_UNDEPLOYED = "未部署"
 UI_STATE_STOPPED = "已停止"
 UI_STATE_DEPLOYING = "部署中…"
 UI_STATE_READY = "已就绪"
-UI_STATE_READY_NO_ACCOUNT = "已就绪（未填大神账号）"
+UI_STATE_READY_NO_ACCOUNT = "已就绪（还没有人登录大神账号）"
 UI_STATE_FAILED_PREFIX = "部署失败："
 _UI_STATE_REASON_MAX = 120
 
@@ -252,7 +252,10 @@ class DeployManager:
 
     @property
     def has_dashen_accounts(self) -> bool:
-        """是否填了真实可用的大神账号（占位账号不算）。"""
+        """账号池里是否有真实可用的凭据（占位账号不算）。
+
+        注意：读的是最近一次 ``refresh_accounts()`` 的快照。
+        """
         return config_writer.has_valid_accounts(self._config)
 
     @property
@@ -350,9 +353,26 @@ class DeployManager:
         )
         return credentials
 
+    async def refresh_accounts(self) -> list[dict]:
+        """从数据库物化一份账号池快照，塞进内部 config 的 ``dashen_accounts``。
+
+        账号已从配置页搬进数据库（一人一条），所以凡是「有没有可用账号」的判断
+        都必须先刷新一次，否则会一直拿着启动时的空列表。
+        """
+        from .. import dashen
+
+        try:
+            accounts = await dashen.pool_accounts()
+        except Exception as exc:  # noqa: BLE001 - 汇总失败不该让部署流程崩
+            logger.warning(f"[OverwatchStats] 汇总大神账号失败: {exc}")
+            accounts = []
+        self._config["dashen_accounts"] = accounts
+        return accounts
+
     async def backend_config(self) -> dict:
-        """生成写入后端用的配置：用 GsCore 模型凭据覆盖 AI 锐评三元组。"""
+        """生成写入后端用的配置：账号池来自数据库，AI 锐评三元组来自 GsCore。"""
         config = dict(self._config)
+        config["dashen_accounts"] = await self.refresh_accounts()
         credentials = self._resolve_analysis_credentials()
         if credentials:
             config.update(credentials)
@@ -364,6 +384,7 @@ class DeployManager:
 
     async def get_status(self) -> DeployStatus:
         """获取当前部署状态快照。"""
+        await self.refresh_accounts()
         # 顺手把状态同步到配置页字段：管理员/面板查状态时，页面上的「后端状态」
         # 不会停在上一轮加载的旧值（值没变时不落盘）。
         # 尝试获取最新 commit hash
@@ -456,6 +477,7 @@ class DeployManager:
         async with self._deploy_lock:
             self._set_state(STATE_DEPLOYING)
             logs: list[str] = []
+            await self.refresh_accounts()
 
             try:
                 # 1. 校验账号配置（缺账号不阻止部署：后端会先用占位账号启动，
@@ -704,6 +726,8 @@ class DeployManager:
         原来这里还有一个「启动时自动准备后端」开关，已删除：默认装完即可用，
         想手动管理的人直接填后端地址即可，不需要先关开关。
         """
+        # 账号池来自数据库：先物化一次，后面「有没有账号」的判断才准
+        await self.refresh_accounts()
         if self._auto_started:
             return
         self._auto_started = True
@@ -729,8 +753,8 @@ class DeployManager:
             logger.info("[OverwatchStats] 未填写后端地址，开始首次部署后端（耗时数分钟）...")
             if not config_writer.has_valid_accounts(self._config):
                 logger.warning(
-                    "[OverwatchStats] 大神账号还没填，后端会先用占位账号启动；"
-                    "填好账号后执行 /ow后端重启 才会真正生效"
+                    "[OverwatchStats] 数据库里还没有可用的大神账号，后端会先用占位账号启动；"
+                    "有人发 ow扫码 登录后自动生效"
                 )
             try:
                 result = await self.deploy()
@@ -763,6 +787,7 @@ class DeployManager:
         已就绪只返回；已部署只启动；否则完整部署。没填大神账号也照跑
         （后端用占位账号起来，查询侧再提示补账号）。
         """
+        await self.refresh_accounts()
         try:
             if self.is_backend_ready:
                 logger.info("[OverwatchStats] 一键安装：后端已在运行，跳过")
@@ -773,8 +798,8 @@ class DeployManager:
             else:
                 if not config_writer.has_valid_accounts(self._config):
                     logger.warning(
-                        "[OverwatchStats] 大神账号还没填，后端会先用占位账号启动；"
-                        "填好账号后需要重启后端才生效"
+                        "[OverwatchStats] 数据库里还没有可用的大神账号，后端会先用占位账号启动；"
+                        "有人发 ow扫码 登录后自动生效"
                     )
                 logger.info("[OverwatchStats] 一键安装：开始克隆代码并安装依赖（耗时数分钟）...")
                 result = await self.deploy()

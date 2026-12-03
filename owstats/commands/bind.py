@@ -7,6 +7,7 @@ from gsuid_core.models import Event
 from gsuid_core.sv import SV
 
 from .. import binding as bind_db
+from .. import dashen
 from ..args import normalize_bnet, tokenize
 from ..context import is_valid_bnet_id
 from ..reply import send_text
@@ -44,7 +45,15 @@ async def ow_unbind(bot: Bot, ev: Event):
 @sv_ow_bind.on_command(("我的", "mybind"), block=True)
 async def ow_my_bind(bot: Bot, ev: Event):
     bound = await bind_db.get_bound_bnet(ev.user_id, ev.bot_id)
-    if bound:
-        await send_text(bot, ev, f"你的战网 ID：{bound}\n发送「ow解绑」可解除绑定")
+    credential = await dashen.get_credential(str(ev.user_id), ev.bot_id)
+    if credential is None:
+        dashen_line = "大神账号：未登录（发「ow扫码」登录，赛季总结需要它）"
+    elif credential.ready:
+        dashen_line = f"大神账号：role_id {credential.role_id}，token 齐全 ✅"
     else:
-        await send_text(bot, ev, "你还没有绑定战网 ID，发送「ow绑定 昵称#12345」即可绑定")
+        dashen_line = f"大神账号：role_id {credential.role_id}，但缺 token ⚠️（发「ow登录」补上）"
+
+    if bound:
+        await send_text(bot, ev, f"你的战网 ID：{bound}\n{dashen_line}\n发送「ow解绑」可解除战网绑定")
+    else:
+        await send_text(bot, ev, f"你还没有绑定战网 ID，发送「ow绑定 昵称#12345」即可绑定\n{dashen_line}")

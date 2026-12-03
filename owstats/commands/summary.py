@@ -6,7 +6,7 @@ from gsuid_core.bot import Bot
 from gsuid_core.models import Event
 from gsuid_core.sv import SV
 
-from .. import config as cfg
+from .. import dashen
 from ..args import parse_int, tokenize
 from ..context import maintenance_message, render, resolve_target
 from ..reply import send_text
@@ -55,44 +55,47 @@ async def ow_week(bot: Bot, ev: Event):
 
 @sv_ow_summary.on_command("赛季", block=True)
 async def ow_season(bot: Bot, ev: Event):
-    """赛季总结长图：上游要求直接传 token + role_id，不做战网 ID 解析。"""
+    """赛季总结长图：上游要求直接传 token + role_id，用**提问者自己的**凭据。
+
+    为什么不按战网 ID 查：赛季报告接口收的是 role_id（大神侧角色 ID），
+    一个 role_id 就是一个守望账号。以前从插件配置里取 ``accounts[0]``，
+    于是不管谁问都查第一个人的赛季；现在按 (user_id, bot_id) 取各自那条，
+    没登录过的人直接拦下。
+    """
     blocked = maintenance_message(ev)
     if blocked:
         await send_text(bot, ev, blocked)
         return
-    accounts = cfg.get_dashen_accounts()
-    if not accounts:
-        # 区分「完全没配置」和「只差 token」：扫码已经能自动识别 role_id，
-        # 用户很可能只缺 App 侧的年度 token，不该让他以为整条都没配。
-        if cfg.has_dashen_role_id():
-            only = cfg.get_dashen_accounts(require_token=False)
-            rid = only[0]["role_id"] if only else "?"
-            await send_text(
-                bot,
-                ev,
-                f"❌ 已经识别到 role_id {rid}，但还缺 token。\n"
-                "token 需要在「大神 App」里取一次（年度有效），"
-                "然后填到 基础 → 大神账号。",
-            )
-        else:
-            await send_text(
-                bot,
-                ev,
-                "❌ 赛季总结需要配置「基础 → 大神账号」里的 role_id 与 token，当前还没填。",
-            )
+    credential = await dashen.get_credential(str(ev.user_id), ev.bot_id)
+    if credential is None:
+        await send_text(
+            bot,
+            ev,
+            "❌ 赛季总结要用你自己的大神账号，你还没有登录过。\n"
+            "发「ow扫码」用大神 App 扫一下即可（会自动识别 role_id）。",
+        )
         return
-    account = accounts[0]
+    if credential.role_id <= 0:
+        await send_text(bot, ev, "❌ 你的大神记录里没有可用的 role_id，请重新发「ow扫码」登录。")
+        return
+    if not credential.has_token:
+        await send_text(
+            bot,
+            ev,
+            f"❌ 已经识别到你的 role_id {credential.role_id}，但还缺 token。\n"
+            "token 需要在「大神 App」里取一次（年度有效），"
+            "然后发「ow登录」按页面提示补进来。",
+        )
+        return
+
     season = next((parse_int(t) for t in tokenize(ev.text) if parse_int(t) is not None), None)
-    payload: dict = {"token": account["token"], "role_id": account["role_id"]}
-    if season:
-        payload["season"] = season
     label = f"S{season}" if season else "本赛季"
     await render(
         bot,
         ev,
         "/dashen-summary/season/image",
-        payload,
-        progress=f"正在生成 {label} 赛季总结，约需 1-2 分钟",
+        credential.season_payload(season),
+        progress=f"正在生成你的 {label} 赛季总结（role_id {credential.role_id}），约需 1-2 分钟",
         timeout=900,
         command="赛季",
     )

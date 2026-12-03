@@ -38,11 +38,13 @@ class PwdSession:
     """一次密码登录会话。状态由后台线程更新，主线程只读。"""
 
     user_id: str
+    bot_id: str = ""
     status: str = "waiting"  # waiting / need_captcha / done / failed / expired
     message: str = "正在打开登录页…"
     role_id: int = 0
     ds_token: str = ""
     role_id_source: str = ""
+    saved: bool = False  # 是否已落库（页面会轮询，防止重复写）
     captcha_image: bytes = b""
     created_at: float = field(default_factory=time.time)
     _thread: threading.Thread | None = None
@@ -381,9 +383,16 @@ from fastapi import Request  # noqa: E402 - 放在末尾避免与上面的浏览
 from fastapi.responses import JSONResponse  # noqa: E402
 from gsuid_core.web_app import app  # noqa: E402
 
-from .. import config as cfg  # noqa: E402
-
 _sessions: dict[str, PwdSession] = {}
+
+
+def _invalidate_link(auth: str) -> None:
+    """凭据一旦完整落库，一次性登录链接立即作废。"""
+    from .login import _sessions as _login_sessions
+
+    link = _login_sessions.get(auth)
+    if link is not None:
+        link.done = True
 
 
 @app.post("/api/overwatchstats/pwd/start")
@@ -402,7 +411,8 @@ async def ow_pwd_start(request: Request) -> JSONResponse:
     auth = str(payload.get("auth") or "")
     account = str(payload.get("account") or "").strip()
     password = str(payload.get("password") or "")
-    if _session_or_none(auth) is None:
+    login_session = _session_or_none(auth)
+    if login_session is None:
         return JSONResponse({"ok": False, "message": "链接已失效，请重新发送 ow登录"}, status_code=410)
     if not account or not password:
         return JSONResponse({"ok": False, "message": "账号和密码都要填"}, status_code=400)
@@ -411,6 +421,9 @@ async def ow_pwd_start(request: Request) -> JSONResponse:
     if old is not None and not old.finished:
         old.cancel()
     session = start(auth, account, password)
+    # 凭据要落到「谁的」名下：会话里存的是链接 token，必须换成真实 user_id / bot_id
+    session.user_id = login_session.user_id
+    session.bot_id = login_session.bot_id
     _sessions[auth] = session
     logger.info(f"[OverwatchStats] 密码登录已启动 user={auth[:8]}…")
     return JSONResponse({"ok": True, "status": session.status, "message": session.message})
@@ -425,15 +438,23 @@ async def ow_pwd_status(auth: str = "") -> JSONResponse:
     body = {"ok": True, **session.snapshot()}
     if session.status == "need_captcha" and session.captcha_image:
         body["captcha"] = "data:image/png;base64," + base64.b64encode(session.captcha_image).decode()
-    if session.status == "done" and session.ds_token:
+    if session.role_id > 0 and not session.saved:
+        from .. import pool
+
+        note = "密码登录" if session.ds_token else "密码登录识别到 role_id，待补 token"
         try:
-            added = cfg.save_dashen_account(session.role_id, session.ds_token, note="密码登录")
+            created = await pool.persist_login(
+                session.user_id, session.bot_id, session.role_id, session.ds_token, note=note
+            )
+            session.saved = True
             body["saved"] = True
-            body["added"] = added
-        except Exception as exc:  # noqa: BLE001 - 写配置失败要告诉页面
-            logger.error(f"[OverwatchStats] 密码登录结果写入配置失败: {exc}")
+            body["added"] = created
+            if session.ds_token:
+                _invalidate_link(auth)
+        except Exception as exc:  # noqa: BLE001 - 写库失败要告诉页面
+            logger.error(f"[OverwatchStats] 密码登录结果写入数据库失败: {exc}")
             body["saved"] = False
-            body["message"] = "拿到 token 了，但写入配置失败，请查看 GsCore 日志"
+            body["message"] = "拿到 role_id 了，但写入数据库失败，请查看 GsCore 日志"
     return JSONResponse(body)
 
 

@@ -21,7 +21,6 @@ from gsuid_core.utils.plugins_config.models import (
     GsFloatConfig,
     GsIntConfig,
     GsListStrConfig,
-    GsRepeatGroupConfig,
     GsStrConfig,
 )
 
@@ -32,28 +31,7 @@ from .const import (
     DEFAULT_BACKEND_REPO,
 )
 
-# 大神账号子配置（可重复组的一项）。role_id 是数字，token 是长串，因此都要能留空。
-DASHEN_ACCOUNT_TEMPLATE = {
-    "role_id": GsIntConfig("role_id", "大神 role_id（数字），与已绑定的战网账号对应", 0),
-    "token": GsStrConfig("token", "大神业务令牌（扫码或网页登录自动获取）", "", secret=True),
-    "note": GsStrConfig("备注", "方便区分多个账号，可留空", ""),
-}
-
 CONFIG_DEFAULT = {
-    # ── 大神账号 ──────────────────────────────────────────────
-    "dashen_accounts": GsRepeatGroupConfig(
-        "大神账号",
-        "查战绩必需的凭据。role_id 可以扫码自动识别；token 全年有效，"
-        "需要在「大神 App」里取一次填进来（网页端接口不接受浏览器签名）",
-        [],
-        template=DASHEN_ACCOUNT_TEMPLATE,
-    ),
-    "dashen_accounts_bulk": GsStrConfig(
-        "账号批量导入",
-        "每行一条，格式 role_id,token；填了就优先于上方列表（按 role_id 去重合并）",
-        "",
-    ),
-
     # ── 登录 ──────────────────────────────────────────────────
     "login_url": GsStrConfig(
         "登录页地址",
@@ -202,117 +180,6 @@ CONFIG = StringConfig("OverwatchStats", CONFIG_PATH, CONFIG_DEFAULT)
 def get_config(key: str) -> Any:
     """读单个配置项的值（统一入口，避免各处反复写 ``.data``）。"""
     return CONFIG.get_config(key).data
-
-
-def _leaf_value(value: Any) -> Any:
-    """取配置叶子项的实际值。
-
-    ``GsRepeatGroupConfig`` 读回来是 ``{字段名: GsConfig 对象}``（不是纯值），
-    而写回时又要纯值。这里统一抹平两种形态，避免「写得进、读不出」。
-    """
-    return getattr(value, "data", value)
-
-
-def _plain_accounts() -> list[dict[str, Any]]:
-    """把「大神账号」可重复组读成纯值字典列表（抹平 GsConfig 包装）。"""
-    items = get_config("dashen_accounts") or []
-    if not isinstance(items, list):
-        return []
-    out: list[dict[str, Any]] = []
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        out.append({key: _leaf_value(value) for key, value in item.items()})
-    return out
-
-
-def get_dashen_accounts(*, require_token: bool = True) -> list[dict[str, Any]]:
-    """合并两条来源的账号配置：批量文本 > 列表。
-
-    返回按 role_id 去重后的列表，每项形如
-    ``{"role_id": 123, "token": "...", "note": "...", "has_token": True}``。
-
-    ``require_token=True``（默认）只返回有 token 的账号——那才是能真正查数据的。
-    传 ``False`` 则连「只识别到 role_id、还没配 token」的条目一起返回，
-    供指令层区分「完全没配置」和「缺 token」两种状态。
-    """
-    merged: dict[int, dict[str, Any]] = {}
-    bulk = str(get_config("dashen_accounts_bulk") or "").strip()
-    if bulk:
-        for line in bulk.splitlines():
-            line = line.strip()
-            if not line or line.startswith("#"):
-                continue
-            parts = [p.strip() for p in line.replace("，", ",").split(",")]
-            if len(parts) < 2 or not parts[0].isdigit():
-                continue
-            merged[int(parts[0])] = {
-                "role_id": int(parts[0]),
-                "token": parts[1],
-                "note": parts[2] if len(parts) > 2 else "批量导入",
-                "has_token": bool(parts[1]),
-            }
-    for item in _plain_accounts():
-        try:
-            role_id = int(item.get("role_id") or 0)
-        except (TypeError, ValueError):
-            continue
-        token = str(item.get("token") or "").strip()
-        if role_id <= 0:
-            continue
-        if not token and require_token:
-            continue
-        merged.setdefault(
-            role_id,
-            {
-                "role_id": role_id,
-                "token": token,
-                "note": str(item.get("note") or ""),
-                "has_token": bool(token),
-            },
-        )
-    return list(merged.values())
-
-
-def has_dashen_accounts() -> bool:
-    """是否已有可直接查数据的账号（role_id + token 齐全）。"""
-    return bool(get_dashen_accounts())
-
-
-def has_dashen_role_id() -> bool:
-    """是否至少识别/填过一个 role_id（哪怕还没有 token）。"""
-    return bool(get_dashen_accounts(require_token=False))
-
-
-def save_dashen_account(role_id: int, token: str = "", note: str = "") -> bool:
-    """把一条凭据写进「大神账号」配置（按 role_id 覆盖）。返回是否新写入。
-
-    登录链路（扫码 / 网页 / 控制台脚本）共用这一处，避免三份重复的合并逻辑。
-    **token 允许为空**：网页端拿不到 token 是已知限制，此时先把 role_id 存下来，
-    等用户在 App 侧取到 token 再补，免得每次扫码都要重新识别一次。
-    写回时用纯值字典：``set_config`` 会按 template 重新包成 GsConfig 对象。
-    """
-    if role_id <= 0:
-        return False
-    accounts = _plain_accounts()
-    replaced = False
-    for item in accounts:
-        try:
-            if int(item.get("role_id") or 0) == role_id:
-                if token:
-                    item["token"] = token
-                if note:
-                    item["note"] = note
-                replaced = True
-                break
-        except (TypeError, ValueError):
-            continue
-    if not replaced:
-        accounts.append(
-            {"role_id": role_id, "token": token, "note": note or ("登录自动写入" if token else "扫码识别，待补 token")}
-        )
-    CONFIG.set_config("dashen_accounts", accounts)
-    return not replaced
 
 
 def is_self_hosted() -> bool:

@@ -1,0 +1,134 @@
+"""把数据库里的个人凭据物化成后端账号池。
+
+**为什么需要这一层**：Overstats 后端的 ``DASHEN_ACCOUNTS`` 只在进程启动时从
+``config/config.py`` 读一次（见其后端 ``config/loader.py``），没有任何热更新入口。
+而按战网 ID 查别人时，后端必须拿池里某个账号去把战网 ID 解析成对方的
+customerToken——所以池里至少要有一个有效账号。
+
+策略（尽量不打断服务）：
+
+1. 登录成功后立刻把凭据写进后端 ``config.py``（纯落盘，成本为零、不影响在跑的进程）；
+2. **只有当后端现在还用着占位账号**（一个真实账号都没有）时才重启一次让它立刻生效；
+3. 其余情况等下一次 ``ow后端重启`` / ``ow后端更新`` 自然生效。
+
+这样既不会因为一次登录就重启后端，也能保证第一个登录的人让整条链路立刻可用。
+"""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+from gsuid_core.logger import logger
+
+from . import config as cfg
+from . import dashen
+from .deploy import config_writer
+from .runtime import get_manager
+
+# 同一时刻只允许一次物化，避免并发登录把 config.py 写乱。
+# 惰性创建：模块导入时可能还没有事件循环，且不同循环复用同一把锁会报错。
+_lock: "asyncio.Lock | None" = None
+
+
+def _get_lock() -> asyncio.Lock:
+    global _lock
+    if _lock is None:
+        _lock = asyncio.Lock()
+    return _lock
+# 后台任务的强引用（否则可能被 GC 回收，重启就永远不发生）
+_background: set["asyncio.Task[None]"] = set()
+
+
+def _config_file(backend_dir: Path) -> Path:
+    return Path(backend_dir) / "config" / "config.py"
+
+
+def _has_real_accounts(backend_dir: Path) -> bool:
+    """后端当前写的配置里是否有真实账号（占位账号不算）。"""
+    path = _config_file(backend_dir)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return config_writer.PLACEHOLDER_ACCOUNT["token"] not in text
+
+
+async def sync_backend_pool(*, restart_when_empty: bool = True, reason: str = "") -> str:
+    """把数据库凭据写进后端账号池，返回一句可直接展示的摘要。
+
+    外部后端（填了「后端地址」）不归插件管，直接跳过。
+    """
+    if not cfg.is_self_hosted():
+        return "已配置外部后端，账号池由该后端自己维护，跳过同步"
+    manager = get_manager()
+    if manager is None:
+        return "部署子系统未初始化，跳过同步"
+    backend_dir = manager.backend_dir
+    if not (backend_dir / "run.py").exists():
+        return "后端尚未部署，跳过同步"
+
+    async with _get_lock():
+        was_empty = not _has_real_accounts(backend_dir)
+        accounts = await dashen.pool_accounts()
+        ok, msg = config_writer.write_config(backend_dir, await manager.backend_config())
+        if not ok:
+            logger.error(f"[OverwatchStats] 账号池写入后端配置失败({reason}): {msg}")
+            return f"写入后端配置失败：{msg}"
+        if not accounts:
+            return "库里还没有可用账号，后端继续用占位账号运行"
+        if was_empty and restart_when_empty:
+            logger.info(f"[OverwatchStats] 后端此前没有真实账号({reason})，重启使其生效")
+            result = await manager.restart()
+            if result.success:
+                return f"账号池已写入并重启后端（{len(accounts)} 个账号）"
+            logger.warning(f"[OverwatchStats] 账号池写入成功但重启失败: {result.message}")
+            return f"账号池已写入，但重启后端失败：{result.message}"
+        logger.info(f"[OverwatchStats] 账号池已更新({reason})，{len(accounts)} 个账号，下次重启生效")
+        return f"账号池已更新（{len(accounts)} 个账号），下次重启后端生效"
+
+
+def schedule_pool_sync(*, reason: str = "") -> None:
+    """后台物化账号池：登录链路里调用，不阻塞用户。"""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:  # 没有事件循环（理论上不会发生）就直接跳过
+        return
+    task = loop.create_task(_guarded_sync(reason=reason))
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+
+
+async def _guarded_sync(*, reason: str = "") -> None:
+    try:
+        summary = await sync_backend_pool(reason=reason)
+        logger.info(f"[OverwatchStats] 账号池同步: {summary}")
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - 后台任务不能把异常抛到没人接的地方
+        logger.warning(f"[OverwatchStats] 账号池同步异常: {exc}")
+
+
+async def persist_login(
+    user_id: str,
+    bot_id: str,
+    role_id: int,
+    token: str = "",
+    note: str = "",
+) -> bool:
+    """登录成功的统一落库入口：写个人凭据 + 后台物化账号池。
+
+    四条登录链路（群里扫码 / 网页扫码 / 手机号密码 / 控制台粘贴）都走这里，
+    避免每处各写一遍「存库 + 同步池」。
+    """
+    try:
+        created = await dashen.save_credential(user_id, bot_id, role_id, token, note)
+    except Exception as exc:  # noqa: BLE001 - 写库失败要让调用方知道
+        logger.error(f"[OverwatchStats] 写入大神凭据失败: {exc}")
+        raise
+    logger.info(
+        f"[OverwatchStats] 大神凭据已{'新增' if created else '更新'}: "
+        f"user={user_id} role_id={role_id} 有token={bool(token)}"
+    )
+    schedule_pool_sync(reason="登录成功")
+    return created

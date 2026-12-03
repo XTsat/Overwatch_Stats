@@ -43,8 +43,8 @@ DEFAULT_TIMEOUT = 600
 # 后端返回的错误码 → 给用户的友好文案
 FRIENDLY_UPSTREAM_ERRORS: dict[str, str] = {
     "bnet_not_found": "❌ 查询不到该战网账号，请检查 ID 是否正确（严格区分大小写，形如 昵称#12345）",
-    "customer_token_error": "❌ 大神账号凭据失效，请重新获取 role_id 与 token 后填入配置",
-    "dashen_account_missing": "❌ 还没配置大神账号：请在配置「基础 → 大神账号」填入 role_id 与 token",
+    "customer_token_error": "❌ 大神账号凭据失效，请重新发「ow扫码」登录一次",
+    "dashen_account_missing": "❌ 还没有可用的大神账号：请发「ow扫码」登录（一人一条）",
     "summary_empty": "ℹ️ 这段时间没有对局记录",
     "dashen_not_bound": "❌ 该大神账号还没有绑定战网账号，请先在大神侧完成绑定",
     "backend_not_ready": "❌ 后端尚未就绪：首次自动安装/启动需要几分钟，稍后再试",
