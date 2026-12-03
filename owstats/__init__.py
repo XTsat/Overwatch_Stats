@@ -23,10 +23,19 @@ Plugins(
 
 @on_core_start(priority=10)
 async def _startup() -> None:
-    """启动后：建表、初始化部署管理器、按配置准备后端。"""
-    from .binding import OverwatchBind  # noqa: F401 - import 即把表登记进 metadata
-    from .dashen import OverwatchDashen  # noqa: F401 - 同上，用户级大神凭据表
+    """启动后：建表/补列、初始化部署管理器、按配置准备后端。
+
+    钩子选 ``on_core_start`` 而不是 ``on_core_start_before``：插件安装与热重载会
+    重跑本插件的 ``on_core_start``，这样新表/新列在「装完插件」「点重载」时就生效，
+    不用重启容器（见 owstats/schema.py 的说明）。
+    """
     from .runtime import init_manager
+    from .schema import ensure_schema
+
+    try:
+        await ensure_schema()
+    except Exception as exc:  # noqa: BLE001 - 建表失败也要让其余功能先起来
+        logger.error(f"[OverwatchStats] 数据表准备失败: {exc}")
 
     manager = await init_manager()
     logger.info(f"[OverwatchStats] v{OverwatchStatsVersion} 已加载")
@@ -53,6 +62,7 @@ def __getattr__(name: str):  # pragma: no cover - 仅用于类型/调试
 
 
 # 子模块 import 放最后：它们会创建 SV 并在模块级注册触发器。
+from . import admin_models as _admin_models  # noqa: E402,F401 - 注册「数据库管理」页
 from . import commands as _commands  # noqa: E402,F401
 from . import web as _web  # noqa: E402,F401
 

@@ -109,6 +109,35 @@ class _FakeApp:
 
 FAKE_APP = _FakeApp()
 _module("gsuid_core.web_app", app=FAKE_APP)
+
+
+class _PageSchema:
+    def __init__(self, label: str = "", icon: str = "") -> None:
+        self.label = label
+        self.icon = icon
+
+
+class _AdminSite:
+    """site 的桩：register_admin 原样返回被装饰类，并记录插件页。"""
+
+    def __init__(self) -> None:
+        self.plugins_page: dict[str, list] = {}
+        self.registered: list = []
+
+    def register_admin(self, *admin_cls):
+        self.registered.extend(admin_cls)
+        return admin_cls[0] if admin_cls else (lambda cls: cls)
+
+
+_module(
+    "gsuid_core.webconsole",
+)
+_module(
+    "gsuid_core.webconsole.mount_app",
+    GsAdminModel=type("GsAdminModel", (), {"model": None, "pk_name": "id", "page_schema": None}),
+    PageSchema=_PageSchema,
+    site=_AdminSite(),
+)
 _module("gsuid_core.utils")
 _module("gsuid_core.utils.database")
 class _BindBase:
@@ -158,7 +187,7 @@ class _Scheduler:
 
 
 _module("gsuid_core.aps", scheduler=_Scheduler())
-_module("sqlmodel", Field=lambda *a, **k: None)
+_module("sqlmodel", Field=lambda *a, **k: None, SQLModel=_Any)
 
 _module("gsuid_core.help")
 _module("gsuid_core.help.utils", register_help=lambda *a, **k: None)
