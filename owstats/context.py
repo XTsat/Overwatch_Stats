@@ -13,6 +13,7 @@ from gsuid_core.models import Event
 
 from . import binding as bind_db
 from . import config as cfg
+from . import violation
 from .backend import request_image
 from .const import DEFAULT_TIMEOUT
 from .reply import send_image, send_text
@@ -105,11 +106,16 @@ async def render(
     *,
     progress: str = "",
     timeout: int = DEFAULT_TIMEOUT,
+    command: str = "",
 ) -> bool:
     """请求后端出图并发送。返回是否成功发出。
 
-    统一处理：进度提示、错误码翻译、软错误（无对局）的友好文案。
+    统一处理：封禁拦截、进度提示、错误码翻译、软错误（无对局）的友好文案。
     """
+    banned, remain = violation.check_ban(ev, command or endpoint)
+    if banned:
+        await send_text(bot, ev, violation.BAN_MESSAGE.format(command=command or endpoint, remain=violation.remain_text(remain)))
+        return False
     if progress:
         await send_progress(bot, ev, progress)
     image, error, code = await request_image(endpoint, payload, timeout=timeout)

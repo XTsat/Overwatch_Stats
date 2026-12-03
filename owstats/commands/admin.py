@@ -125,6 +125,51 @@ async def ow_maintenance(bot: Bot, ev: Event):
     await send_text(bot, ev, f"✅ 维护模式已{'开启' if want else '关闭'}")
 
 
+@sv_ow_admin.on_command("封禁", block=True)
+async def ow_ban(bot: Bot, ev: Event):
+    from .. import violation
+
+    tokens = tokenize(ev.text)
+    if len(tokens) < 2:
+        await send_text(bot, ev, "❌ 用法：ow封禁 <用户ID> <指令名>\n如：ow封禁 123456789 单局")
+        return
+    user_id, command = tokens[0], tokens[1]
+    bans = violation._load()
+    bans[f"{user_id}|{command}"] = int(__import__("time").time())
+    violation._save(bans)
+    await send_text(bot, ev, f"⛔ 已禁用用户 {user_id} 的【{command}】（12 小时）")
+
+
+@sv_ow_admin.on_command("解封", block=True)
+async def ow_unban(bot: Bot, ev: Event):
+    from .. import violation
+
+    tokens = tokenize(ev.text)
+    if len(tokens) < 2:
+        await send_text(bot, ev, "❌ 用法：ow解封 <用户ID> <指令名>")
+        return
+    key = f"{tokens[0]}|{tokens[1]}"
+    bans = violation._load()
+    if key in bans:
+        bans.pop(key)
+        violation._save(bans)
+        await send_text(bot, ev, f"✅ 已解封用户 {tokens[0]} 的【{tokens[1]}】")
+    else:
+        await send_text(bot, ev, f"ℹ️ 用户 {tokens[0]} 的【{tokens[1]}】当前未被封禁")
+
+
+@sv_ow_admin.on_fullmatch("封禁列表", block=True)
+async def ow_ban_list(bot: Bot, ev: Event):
+    from .. import violation
+
+    items = violation.list_bans()
+    if not items:
+        await send_text(bot, ev, "当前没有生效中的封禁")
+        return
+    lines = ["⛔ 生效中的封禁"] + [f"• {user} → {cmd}" for user, cmd in items[:30]]
+    await send_text(bot, ev, "\n".join(lines))
+
+
 @sv_ow_admin.on_fullmatch("后端连通", block=True)
 async def ow_ping(bot: Bot, ev: Event):
     from ..backend import health_check, resolve_backend_url
@@ -147,5 +192,7 @@ ow后端停止 / ow后端重启
 ow后端部署日志 / ow后端日志
 ow后端连通      探测后端是否可达
 ow维护 开|关    临时关闭普通用户查询
+ow封禁 / ow解封 <用户ID> <指令名>
+ow封禁列表      查看生效中的封禁
 """,
     )

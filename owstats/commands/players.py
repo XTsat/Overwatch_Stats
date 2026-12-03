@@ -63,6 +63,7 @@ async def ow_profile(bot: Bot, ev: Event):
         "/dashen-profile/image",
         {"bnet_id": target, "mode": mode},
         progress=f"正在生成 {target} 的玩家详情",
+        command="数据",
     )
 
 
@@ -104,6 +105,7 @@ async def ow_match(bot: Bot, ev: Event):
         "/dashen-match/image",
         payload,
         progress=f"正在拉取 {target} 的最近对局" + (f"（英雄：{hero}）" if hero else ""),
+        command="对局",
     )
     if ok and hero:
         _remember_hero(ev, hero)
@@ -299,6 +301,7 @@ async def ow_rank(bot: Bot, ev: Event):
         "/dashen-rank-history/image",
         payload,
         progress=f"正在追溯 {target} 的天梯段位记录{hint}",
+        command="段位",
     )
 
 
@@ -322,4 +325,5 @@ async def ow_sameplay(bot: Bot, ev: Event):
         "/dashen-sameplay/image",
         {"player1_bnet_id": players[0], "player2_bnet_id": players[1]},
         progress=f"正在分析 {players[0]} 与 {players[1]} 的开黑战绩",
+        command="同玩",
     )

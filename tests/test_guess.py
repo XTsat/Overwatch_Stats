@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import base64
 
-from owstats.commands.guess import _split_replies, is_answering, _mark_answering, _clear_answering
+from owstats.commands.guess import _clear_answering, _mark_answering, _split_replies, is_answering
 
 
 class _Ev:

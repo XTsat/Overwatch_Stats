@@ -33,6 +33,7 @@ async def ow_hero_wiki(bot: Bot, ev: Event):
         "/ow-hero-wiki/image",
         payload,
         progress=f"正在查询 {hero} 的英雄资料",
+        command="百科",
     )
 
 
@@ -56,6 +57,7 @@ async def ow_rank_leaderboard(bot: Bot, ev: Event):
         "/dashen-rank-leaderboard/image",
         {"province": province, "role": role},
         progress=f"正在获取 {province} 的 {role} 省榜",
+        command="省榜",
     )
 
 
@@ -79,6 +81,7 @@ async def ow_hero_leaderboard(bot: Bot, ev: Event):
         "/dashen-hero-leaderboard/image",
         {"province": province, "hero": hero, "mode": mode},
         progress=f"正在获取 {province} 的 {hero}（{label}）绝活榜",
+        command="绝活榜",
     )
 
 
@@ -106,6 +109,7 @@ async def ow_hero_compare(bot: Bot, ev: Event):
         "/dashen-hero-compare/image",
         payload,
         progress=f"正在对比 {players[0]} 与 {players[1]}",
+        command="对比",
     )
 
 
@@ -155,4 +159,6 @@ async def ow_skin(bot: Bot, ev: Event):
     tokens = tokenize(ev.text)
     keyword = tokens[0] if tokens else ""
     label = keyword or "最新"
-    await render(bot, ev, "/ow-shop/image", {}, progress=f"正在检索包含【{label}】的精选皮肤")
+    await render(
+        bot, ev, "/ow-shop/image", {}, progress=f"正在检索包含【{label}】的精选皮肤", command="皮肤"
+    )

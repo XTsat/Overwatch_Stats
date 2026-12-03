@@ -45,6 +45,7 @@ async def ow_strength(bot: Bot, ev: Event):
         "/dashen-competitive-strength/image" if competitive else "/dashen-quick-strength/image",
         payload,
         progress=f"正在评估 {target} 的{label}强度指数",
+        command="强度",
     )
 
 
@@ -81,6 +82,7 @@ async def ow_hero_treemap(bot: Bot, ev: Event):
         "/dashen-hero-treemap/image",
         payload,
         progress=f"正在统计 {target} 的{label}英雄云图",
+        command="云图",
     )
 
 
@@ -102,6 +104,7 @@ async def ow_map_treemap(bot: Bot, ev: Event):
         "/dashen-map-treemap/image",
         {"bnet_id": target},
         progress=f"正在统计 {target} 本赛季的地图分布",
+        command="云图",
     )
 
 
@@ -118,6 +121,7 @@ async def ow_hero_perk(bot: Bot, ev: Event):
         "/ow-hero-perk/image",
         {"hero": hero},
         progress=f"正在提取 {hero} 的威能数据",
+        command="威能",
     )
 
 
@@ -140,6 +144,7 @@ async def ow_hero_pick(bot: Bot, ev: Event):
         "/ow-hero-pick-rate/image",
         payload,
         progress=f"正在读取 {hero} 的天梯 Pick 率走势",
+        command="英雄",
     )
 
 
@@ -157,4 +162,5 @@ async def ow_distribution(bot: Bot, ev: Event):
         "/ow-hero-pick-rate/image",
         payload,
         progress="正在统计全服天梯环境分布",
+        command="英雄",
     )

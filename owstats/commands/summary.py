@@ -14,7 +14,9 @@ from ..reply import send_text
 sv_ow_summary = SV("ow战绩总结", priority=5)
 
 
-async def _summary(bot: Bot, ev: Event, endpoint: str, label: str, timeout: int = 600) -> bool:
+async def _summary(
+    bot: Bot, ev: Event, endpoint: str, label: str, command: str, timeout: int = 600
+) -> bool:
     blocked = maintenance_message(ev)
     if blocked:
         await send_text(bot, ev, blocked)
@@ -32,23 +34,23 @@ async def _summary(bot: Bot, ev: Event, endpoint: str, label: str, timeout: int 
         {"bnet_id": target},
         progress=f"正在生成 {target} 的{label}，出图需要一点时间",
         timeout=timeout,
+        command=command,
     )
 
 
 @sv_ow_summary.on_command("今日", block=True)
 async def ow_today(bot: Bot, ev: Event):
-    if not await _summary(bot, ev, "/dashen-summary/today/image", "今日总结"):
-        return
+    await _summary(bot, ev, "/dashen-summary/today/image", "今日总结", "今日")
 
 
 @sv_ow_summary.on_command("昨日", block=True)
 async def ow_yesterday(bot: Bot, ev: Event):
-    await _summary(bot, ev, "/dashen-summary/yesterday/image", "昨日总结")
+    await _summary(bot, ev, "/dashen-summary/yesterday/image", "昨日总结", "昨日")
 
 
 @sv_ow_summary.on_command("本周", block=True)
 async def ow_week(bot: Bot, ev: Event):
-    await _summary(bot, ev, "/dashen-summary/week/image", "周度总结", timeout=900)
+    await _summary(bot, ev, "/dashen-summary/week/image", "周度总结", "本周", timeout=900)
 
 
 @sv_ow_summary.on_command("赛季", block=True)
@@ -79,4 +81,5 @@ async def ow_season(bot: Bot, ev: Event):
         payload,
         progress=f"正在生成 {label} 赛季总结，约需 1-2 分钟",
         timeout=900,
+        command="赛季",
     )
