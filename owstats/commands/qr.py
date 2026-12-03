@@ -69,7 +69,7 @@ async def _push(text: str, *, ev: Event, ws_bot_id: str = "") -> bool:
     target_id = str(ev.group_id or ev.user_id or "")
     for active in candidates:
         try:
-            await active.target_send(  # type: ignore[attr-defined]
+            await active.target_send(  # type: ignore[attr-defined] - gss.active_bot 的值未标注类型
                 MessageSegment.text(text),
                 user_type,
                 target_id,

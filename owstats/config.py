@@ -45,11 +45,6 @@ CONFIG_DEFAULT = {
         "开启后把登录链接转成二维码图片发送，适合手机点链接不方便的场景",
         False,
     ),
-    "login_forward": GsBoolConfig(
-        "登录链接用合并转发",
-        "开启后把登录消息包进合并转发，避免部分平台拦截链接",
-        False,
-    ),
     "login_ttl_seconds": GsIntConfig(
         "登录链接有效期（秒）",
         "用户收到链接后多久内必须完成登录，超时作废",

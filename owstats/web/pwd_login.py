@@ -425,7 +425,7 @@ async def ow_pwd_start(request: Request) -> JSONResponse:
     session.user_id = login_session.user_id
     session.bot_id = login_session.bot_id
     _sessions[auth] = session
-    logger.info(f"[OverwatchStats] 密码登录已启动 user={auth[:8]}…")
+    logger.info(f"[OverwatchStats] 密码登录已启动 auth_len={len(auth)}")
     return JSONResponse({"ok": True, "status": session.status, "message": session.message})
 
 

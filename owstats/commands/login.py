@@ -76,7 +76,7 @@ async def public_base() -> str:
 
     host = str(_core_value("HOST", "127.0.0.1"))
     try:
-        port = int(_core_value("PORT", 8080))  # type: ignore[arg-type]
+        port = int(_core_value("PORT", 8080))  # type: ignore[arg-type] - core_config 取值是 Any
     except (TypeError, ValueError):
         port = 8080
 

@@ -84,7 +84,7 @@ def core_mirror_prefixes() -> list[str]:
     try:
         mirror = str(core_plugins_config.get_config("GitMirror").data or "").strip()
     except Exception as exc:  # noqa: BLE001 - 老版本 GsCore 可能没有这项
-        logger.debug(f"[OverstatsDeploy] 读取 GsCore Git镜像源失败: {exc}")
+        logger.debug(f"[OverwatchStats][部署] 读取 GsCore Git镜像源失败: {exc}")
         return []
     if not mirror or not mirror.startswith(("http://", "https://")):
         return []
@@ -112,7 +112,7 @@ async def _run_git(args: list[str], cwd: str | Path | None = None, timeout: floa
         timeout: 超时秒数
     """
     cmd = ["git", *args]
-    logger.debug(f"[OverstatsDeploy] git: {' '.join(cmd)} (cwd={cwd})")
+    logger.debug(f"[OverwatchStats][部署] git: {' '.join(cmd)} (cwd={cwd})")
     try:
         proc = await asyncio.create_subprocess_exec(
             *cmd,
@@ -170,7 +170,7 @@ async def clone(repo_url: str, target_dir: str | Path) -> tuple[bool, str]:
     # 网络错误：按 GsCore 镜像 → 内置主/备 依次重试
     import shutil
 
-    logger.info("[OverstatsDeploy] 检测到网络错误，改用加速前缀重试")
+    logger.info("[OverwatchStats][部署] 检测到网络错误，改用加速前缀重试")
     messages = ["⚠️ 直接克隆失败（网络错误），已启用加速重试。", f"   原始错误: {(stderr or stdout)[:200]}"]
     for i, prefix in enumerate(_proxy_candidates(), start=1):
         if target.exists():

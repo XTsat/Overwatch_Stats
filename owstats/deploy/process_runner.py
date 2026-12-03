@@ -58,7 +58,7 @@ class ProcessRunner:
             try:
                 self._log_file.parent.mkdir(parents=True, exist_ok=True)
             except Exception as e:
-                logger.warning(f"[OverstatsBackend] 创建日志目录失败: {e}")
+                logger.warning(f"[OverwatchStats][后端] 创建日志目录失败: {e}")
                 self._log_file = None
 
     @property
@@ -89,7 +89,7 @@ class ProcessRunner:
                 self._file_write_count = 0
                 self._trim_log_file()
         except Exception as e:
-            logger.debug(f"[OverstatsBackend] 写入日志文件失败: {e}")
+            logger.debug(f"[OverwatchStats][后端] 写入日志文件失败: {e}")
 
     def _trim_log_file(self):
         """裁剪日志文件，保留最新 max_file_log_lines 行。"""
@@ -104,7 +104,7 @@ class ProcessRunner:
                     "\n".join(trimmed) + "\n", encoding="utf-8"
                 )
         except Exception as e:
-            logger.debug(f"[OverstatsBackend] 裁剪日志文件失败: {e}")
+            logger.debug(f"[OverwatchStats][后端] 裁剪日志文件失败: {e}")
 
     def get_file_logs(self, lines: int = 10) -> list[str]:
         """从持久化日志文件中读取最新的 N 行。
@@ -123,7 +123,7 @@ class ProcessRunner:
                 return all_lines
             return all_lines[-lines:] if all_lines else []
         except Exception as e:
-            logger.debug(f"[OverstatsBackend] 读取日志文件失败: {e}")
+            logger.debug(f"[OverwatchStats][后端] 读取日志文件失败: {e}")
             return []
 
     def get_recent_logs(self, lines: int = 50) -> list[str]:
@@ -206,7 +206,7 @@ class ProcessRunner:
                 line = line_bytes.decode("utf-8", errors="replace").rstrip("\r\n")
                 if line:
                     self._append_log(line)
-                    logger.debug(f"[OverstatsBackend] {line}")
+                    logger.debug(f"[OverwatchStats][后端] {line}")
         except asyncio.CancelledError:
             pass
         except Exception as e:
@@ -326,11 +326,12 @@ class ProcessRunner:
         try:
             await self.stop(timeout=5.0)
         except Exception as e:
-            logger.warning(f"[OverstatsBackend] 异步停止异常，尝试同步兜底: {e}")
-            self._sync_kill_fallback()
+            logger.warning(f"[OverwatchStats][后端] 异步停止异常，尝试同步兜底: {e}")
+            # subprocess.run(taskkill) 最多阻塞 5s，放到线程里跑，别卡事件循环
+            await asyncio.to_thread(self._sync_kill_fallback)
 
     def _sync_kill_fallback(self):
-        """同步强制杀进程兜底（事件循环不可用时使用）。"""
+        """同步强制杀进程兜底（由 cleanup 放进线程执行）。"""
         if not self._process:
             return
         pid = self._process.pid
@@ -347,8 +348,8 @@ class ProcessRunner:
             else:
                 import os
                 os.kill(pid, signal.SIGKILL)
-            logger.info(f"[OverstatsBackend] 同步兜底已强制终止进程 PID={pid}")
+            logger.info(f"[OverwatchStats][后端] 同步兜底已强制终止进程 PID={pid}")
         except Exception as e:
-            logger.error(f"[OverstatsBackend] 同步兜底杀进程失败 PID={pid}: {e}")
+            logger.error(f"[OverwatchStats][后端] 同步兜底杀进程失败 PID={pid}: {e}")
         finally:
             self._process = None

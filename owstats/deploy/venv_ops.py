@@ -29,7 +29,7 @@ def exists(venv_dir: str | Path) -> bool:
 
 async def _run_subprocess(cmd: list[str], cwd: str | Path | None = None, timeout: float = 600.0) -> tuple[int, str, str]:
     """通用异步子进程执行，返回 (returncode, stdout, stderr)。"""
-    logger.debug(f"[OverstatsDeploy] exec: {' '.join(cmd)} (cwd={cwd})")
+    logger.debug(f"[OverwatchStats][部署] exec: {' '.join(cmd)} (cwd={cwd})")
     try:
         proc = await asyncio.create_subprocess_exec(
             *cmd,
@@ -96,7 +96,7 @@ async def upgrade_pip(venv_dir: str | Path) -> tuple[bool, str]:
     )
     if rc != 0:
         # 升级失败不致命，继续后续安装
-        logger.warning(f"[OverstatsDeploy] pip 升级失败（忽略）: {stderr or stdout}")
+        logger.warning(f"[OverwatchStats][部署] pip 升级失败（忽略）: {stderr or stdout}")
         return True, "pip 升级失败，已忽略"
     return True, "pip 已升级"
 

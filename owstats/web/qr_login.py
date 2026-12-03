@@ -466,7 +466,7 @@ def resolve_and_fetch_token(page: Any, role_id: int = 0) -> dict[str, Any]:
         last_raw = str(result.get("raw") or "")
         got_token = str(result.get("token") or "")
         if not got_token:
-            logger.info(f"[OverwatchStats] 候选 {candidate} 换不出 token: {last_raw[:120]}")
+            logger.info(f"[OverwatchStats] 候选 {candidate} 换不出 token（响应 {len(last_raw)} 字符）")
             continue
         token = got_token
         try:

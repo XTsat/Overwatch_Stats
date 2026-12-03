@@ -43,9 +43,12 @@ def _load() -> dict[str, dict[str, int]]:
 
 
 def _save(data: dict[str, dict[str, int]]) -> None:
+    """先写临时文件再替换：半截 JSON 会被 _load 当成空表，当日限流直接失效。"""
     try:
         LIMIT_FILE.parent.mkdir(parents=True, exist_ok=True)
-        LIMIT_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp = LIMIT_FILE.with_name(f"{LIMIT_FILE.name}.tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(LIMIT_FILE)
     except OSError as exc:
         logger.warning(f"[OverwatchStats] 锐评计数落盘失败: {exc}")
 

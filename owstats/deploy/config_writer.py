@@ -138,13 +138,13 @@ def _format_accounts(accounts: list[dict] | None) -> str:
         token = str(acc.get("token") or "").strip()
         if not token or role_id <= 0:
             # 跳过无效账号
-            logger.warning(f"[OverstatsDeploy] 跳过无效账号配置: name={name}, role_id={role_id}")
+            logger.warning(f"[OverwatchStats][部署] 跳过无效账号配置: name={name}, role_id={role_id}")
             continue
         # 用 repr 确保安全转义
         lines.append(f"    {{'name': {name!r}, 'role_id': {role_id}, 'token': {token!r}}},")
 
     if len(lines) == 1:
-        logger.info("[OverstatsDeploy] 未配置大神账号，后端先用占位账号启动（查询会提示去填账号）")
+        logger.info("[OverwatchStats][部署] 未配置大神账号，后端先用占位账号启动（查询会提示去填账号）")
         lines.append(
             f"    {{'name': {PLACEHOLDER_ACCOUNT['name']!r}, "
             f"'role_id': {PLACEHOLDER_ACCOUNT['role_id']}, "
@@ -319,10 +319,10 @@ def resolve_effective_dts(backend_dir: str | Path, config: dict) -> int:
 
     inferred = resolve_latest_season_year(backend_dir)
     if inferred is None:
-        logger.info("[OverstatsDeploy] 未推出赛季年份，沿用配置里的赛事年份 %s", local)
+        logger.info("[OverwatchStats][部署] 未推出赛季年份，沿用配置里的赛事年份 %s", local)
         return local
     if inferred != local:
-        logger.info(f"[OverstatsDeploy] 自动跟随赛事年份: {local} → {inferred}")
+        logger.info(f"[OverwatchStats][部署] 自动跟随赛事年份: {local} → {inferred}")
     return inferred
 
 
@@ -339,10 +339,10 @@ def resolve_effective_season(backend_dir: str | Path, config: dict) -> int:
 
     latest = resolve_latest_season(backend_dir)
     if latest is None:
-        logger.info("[OverstatsDeploy] 未读到后端的 query_tool 赛季信息，沿用配置里的赛季 %s", local)
+        logger.info("[OverwatchStats][部署] 未读到后端的 query_tool 赛季信息，沿用配置里的赛季 %s", local)
         return local
     if latest > local:
-        logger.info(f"[OverstatsDeploy] 自动跟随最新赛季: {local} → {latest}")
+        logger.info(f"[OverwatchStats][部署] 自动跟随最新赛季: {local} → {latest}")
     return max(local, latest)
 
 
@@ -367,16 +367,18 @@ def write_config(backend_dir: str | Path, config: dict) -> tuple[bool, str]:
     try:
         config_dir.mkdir(parents=True, exist_ok=True)
         content = generate_config(effective)
-        config_file.write_text(content, encoding="utf-8")
-        # 校验生成的文件语法是否合法
-        import py_compile
+        # 先校验语法再落盘：语法错误或写一半被中断，都会让后端拿着一个
+        # 起不来的 config.py 启动失败，而那次失败发生在重启之后、很难归因。
         try:
-            py_compile.compile(str(config_file), doraise=True)
-        except py_compile.PyCompileError as e:
-            logger.error(f"[OverstatsDeploy] 生成的 config.py 语法错误: {e}")
+            compile(content, str(config_file), "exec")
+        except SyntaxError as e:
+            logger.error(f"[OverwatchStats][部署] 生成的 config.py 语法错误: {e}")
             return False, f"生成的 config.py 语法错误: {e}"
+        tmp_file = config_file.with_name(f"{config_file.name}.tmp")
+        tmp_file.write_text(content, encoding="utf-8")
+        tmp_file.replace(config_file)
     except Exception as e:
-        logger.error(f"[OverstatsDeploy] 写入 config.py 失败: {e}")
+        logger.error(f"[OverwatchStats][部署] 写入 config.py 失败: {e}")
         return False, f"写入配置文件失败: {e}"
 
     return True, f"配置文件已写入: {config_file}"

@@ -315,7 +315,9 @@ class DeployManager:
                 "last_error": self._last_error,
                 "updated_at": time.time(),
             }
-            path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            tmp = path.with_name(f"{path.name}.tmp")
+            tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            tmp.replace(path)
         except OSError as e:
             logger.debug(f"[OverwatchStats] 状态落盘失败: {e}")
 
