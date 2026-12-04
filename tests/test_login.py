@@ -210,13 +210,11 @@ def test_core_config_supports_object_with_data(monkeypatch) -> None:
     assert cmd._core_value("PORT", 8080) == "9001"
 
 
-def test_public_base_prefers_configured_login_url(monkeypatch) -> None:
-    import asyncio
-
+def test_resolve_login_base_prefers_configured_login_url(monkeypatch) -> None:
     from owstats.commands import login as cmd
 
     monkeypatch.setattr(
         "owstats.config.get_config",
         lambda key: "https://ow.example.com/" if key == "login_url" else "",
     )
-    assert asyncio.run(cmd.public_base()) == "https://ow.example.com"
+    assert cmd.resolve_login_base() == ("https://ow.example.com", True)

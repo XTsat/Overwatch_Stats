@@ -22,27 +22,30 @@ from ..web.login import CONSOLE_SCRIPT, build_login_url, create_session
 sv_ow_login = SV("ow登录", priority=5)
 
 
-async def get_public_ip(host: str = "127.0.0.1") -> str:
-    """探测公网 IP；全部失败时退回传入的 host。
+def local_ip(fallback: str = "127.0.0.1") -> str:
+    """本机会走外网的那张网卡的地址（只查路由，不真的发包）。
 
-    与 XutheringWavesUID / NTEUID 同样的思路：反代或容器部署时
-    Core 的 HOST 常常是 127.0.0.1/0.0.0.0，用户打不开，只能猜一个公网地址。
+    「登录页地址」没配时才用得到它：容器里往往拿到容器网段（如 172.20.0.2），
+    机器外的用户打不开，所以提示里要写清楚「只有机器人所在机器/内网能开」。
     """
-    import httpx
+    import socket
 
-    for url, pick in (
-        ("https://api.ipify.org/?format=json", lambda r: r.json()["ip"]),
-        ("https://httpbin.org/ip", lambda r: r.json()["origin"]),
-        ("https://event.kurobbs.com/event/ip", lambda r: r.text.strip()),
-    ):
-        try:
-            async with httpx.AsyncClient(timeout=4) as client:
-                value = pick(await client.get(url))
-            if value:
-                return str(value)
-        except Exception:  # noqa: BLE001 - 探测失败就换下一个源
-            continue
-    return host
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            # UDP connect 只做路由选择，不发包；地址随便给一个公网 IP 即可
+            sock.connect(("223.5.5.5", 53))
+            value = str(sock.getsockname()[0])
+        if value and not value.startswith("127."):
+            return value
+    except OSError as exc:  # 没有默认路由等
+        logger.debug(f"[OverwatchStats] 探测本机地址失败: {exc}")
+    try:
+        value = socket.gethostbyname(socket.gethostname())
+        if value and not value.startswith("127."):
+            return value
+    except OSError as exc:
+        logger.debug(f"[OverwatchStats] 解析主机名失败: {exc}")
+    return fallback
 
 
 def _core_value(key: str, default: object) -> object:
@@ -63,10 +66,19 @@ def _core_value(key: str, default: object) -> object:
     return default if value in (None, "") else value
 
 
-async def public_base() -> str:
-    """算一个用户能打开的登录页地址。
+def resolve_login_base() -> tuple[str, bool]:
+    """算登录页根地址，并说明地址是不是配置里指定的。
 
-    优先级：配置「登录页地址」> Core 的 HOST/PORT（本机地址时探测公网 IP）。
+    取值顺序（依次降级）：
+
+    1. **配置**：配置页填了「登录页地址」就用它，最可靠；
+    2. **真实**：没填就用 Core 的 HOST；HOST 是 0.0.0.0 / 127.0.0.1 / localhost
+       这类「本机」值时，换成本机网卡的真实地址；
+    3. **127**：连本机地址都探测不到，才退回 127.0.0.1。
+
+    Returns:
+        ``(base, configured)``；``configured`` 为假时链接只有本机 / 内网能开，
+        提示里要说明，否则用户只会以为链接坏了。
     """
     from .. import config as cfg
 
@@ -74,7 +86,7 @@ async def public_base() -> str:
     if configured:
         if not configured.startswith("http"):
             configured = f"https://{configured}"
-        return configured.rstrip("/")
+        return configured.rstrip("/"), True
 
     host = str(_core_value("HOST", "127.0.0.1"))
     try:
@@ -82,14 +94,13 @@ async def public_base() -> str:
     except (TypeError, ValueError):
         port = 8080
 
-    if host in ("0.0.0.0", "::", ""):
-        host = "127.0.0.1"
-    if host in ("localhost", "127.0.0.1"):
-        host = await get_public_ip(host)
-    return f"http://{host}:{port}"
+    if host and host not in ("0.0.0.0", "::", "localhost", "127.0.0.1"):
+        return f"http://{host}:{port}", False
+
+    return f"http://{local_ip()}:{port}", False
 
 
-def build_login_hint(url: str, ttl_min: int, qr_sent: bool = False) -> str:
+def build_login_hint(url: str, ttl_min: int, qr_sent: bool = False, configured: bool = True) -> str:
     """拼登录提示：只给「发什么、点哪里」。
 
     登录页里已经写清了脚本怎么跑、凭据怎么补，聊天里再复述一遍只是噪音，
@@ -99,24 +110,30 @@ def build_login_hint(url: str, ttl_min: int, qr_sent: bool = False) -> str:
         url: 登录页地址（``qr_sent`` 为真时不输出，避免和二维码重复）。
         ttl_min: 链接有效期（分钟）。
         qr_sent: 链接是否已转成二维码图片发出去。
+        configured: 链接是不是配置里指定的；不是就要说明别人可能打不开。
 
     Returns:
         可直接发送的纯文本。
     """
     link_line = "   （已转成上面的二维码）" if qr_sent else f"   {url}"
-    return "\n".join(
-        [
-            "🔑 大神账号登录",
-            "",
-            "① 推荐：群里发「ow扫码」，用大神 App 扫码确认",
-            "",
-            f"② 扫码走不通时，打开登录页（{ttl_min} 分钟内有效）：",
-            link_line,
-            "",
-            "③ 登录页也打不开：发「ow登录 脚本」拿脚本",
-            "   在 ds.163.com 登录后 F12 运行，结果发「ow登录 <role_id> <token>」",
-        ]
-    )
+    warn = "" if configured else "   ⚠️ 没填「登录页地址」，链接只有同一台机器 / 内网能打开"
+
+    lines = [
+        "🔑 大神账号登录",
+        "",
+        "① 推荐：群里发「ow扫码」，用大神 App 扫码确认",
+        "",
+        f"② 扫码走不通时，打开登录页（{ttl_min} 分钟内有效）：",
+        link_line,
+    ]
+    if warn:
+        lines.append(warn)
+    lines += [
+        "",
+        "③ 登录页也打不开：发「ow登录 脚本」拿脚本",
+        "   在 ds.163.com 登录后 F12 运行，结果发「ow登录 <role_id> <token>」",
+    ]
+    return "\n".join(lines)
 
 
 @sv_ow_login.on_command("登录", block=True)
@@ -133,7 +150,8 @@ async def ow_login(bot: Bot, ev: Event):
         return
 
     token = create_session(str(ev.user_id), str(ev.bot_id))
-    url = build_login_url(await public_base(), token)
+    base, configured = resolve_login_base()
+    url = build_login_url(base, token)
     ttl_min = max(1, int(int(cfg.get_config("login_ttl_seconds") or 600) // 60))
 
     qr_sent = False
@@ -148,7 +166,7 @@ async def ow_login(bot: Bot, ev: Event):
         except Exception as exc:  # noqa: BLE001 - 转码失败就退回发链接
             logger.warning(f"[OverwatchStats] 登录链接转二维码失败，改发链接: {exc}")
 
-    await send_text(bot, ev, build_login_hint(url, ttl_min, qr_sent))
+    await send_text(bot, ev, build_login_hint(url, ttl_min, qr_sent, configured))
 
 
 _SCRIPT_WORDS = ("脚本", "script")
