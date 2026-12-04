@@ -17,7 +17,14 @@ from .. import ai_limit
 from .. import config as cfg
 from ..args import extract_keywords, is_bnet, normalize_bnet, parse_int, tokenize
 from ..backend import resolve_backend_url
-from ..context import maintenance_message, render, resolve_target, send_progress, user_is_privileged
+from ..context import (
+    maintenance_message,
+    mode_filter_message,
+    render,
+    resolve_target,
+    send_progress,
+    user_is_privileged,
+)
 from ..reply import send_image, send_text
 
 sv_ow_player = SV("ow玩家数据", priority=5)
@@ -73,6 +80,10 @@ async def ow_match(bot: Bot, ev: Event):
     blocked = maintenance_message(ev)
     if blocked:
         await send_text(bot, ev, blocked)
+        return
+    blocked_mode = mode_filter_message(ev, "对局", "最近 20 局按时间倒序排，快速和竞技混在一起。")
+    if blocked_mode:
+        await send_text(bot, ev, blocked_mode)
         return
     positional, fields = extract_keywords(tokenize(ev.text))
     bnet_arg = ""
@@ -238,6 +249,10 @@ async def ow_match_detail(bot: Bot, ev: Event):
     blocked = maintenance_message(ev)
     if blocked:
         await send_text(bot, ev, blocked)
+        return
+    blocked_mode = mode_filter_message(ev, "单局", "它取的是「最近对局」里的第 N 局，模式以那一局本身为准。")
+    if blocked_mode:
+        await send_text(bot, ev, blocked_mode)
         return
     positional, fields = extract_keywords(tokenize(ev.text))
     index = 0

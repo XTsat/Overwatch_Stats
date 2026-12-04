@@ -8,7 +8,7 @@ from gsuid_core.sv import SV
 
 from .. import accounts as acc_db
 from ..args import parse_int, tokenize
-from ..context import maintenance_message, render, resolve_target
+from ..context import maintenance_message, mode_filter_message, render, resolve_target
 from ..reply import send_text
 
 sv_ow_summary = SV("ow战绩总结", priority=5)
@@ -20,6 +20,10 @@ async def _summary(
     blocked = maintenance_message(ev)
     if blocked:
         await send_text(bot, ev, blocked)
+        return False
+    blocked_mode = mode_filter_message(ev, command, "统计范围里快速和竞技混在一起，接口没有模式参数。")
+    if blocked_mode:
+        await send_text(bot, ev, blocked_mode)
         return False
     tokens = tokenize(ev.text)
     bnet_arg = next((t for t in tokens if "#" in t or "＃" in t), "")
@@ -63,6 +67,10 @@ async def ow_season(bot: Bot, ev: Event):
     blocked = maintenance_message(ev)
     if blocked:
         await send_text(bot, ev, blocked)
+        return
+    blocked_mode = mode_filter_message(ev, "赛季", "整赛季汇总里快速和竞技也是混算的。")
+    if blocked_mode:
+        await send_text(bot, ev, blocked_mode)
         return
 
     account = await acc_db.get_current(str(ev.user_id), ev.bot_id)

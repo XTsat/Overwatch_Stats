@@ -11,6 +11,7 @@ from owstats import config as cfg
 from owstats.context import (
     is_valid_bnet_id,
     maintenance_message,
+    mode_filter_message,
     resolve_target,
     send_progress,
     user_is_privileged,
@@ -85,6 +86,7 @@ def test_whitelisted_user_is_privileged(monkeypatch) -> None:
     monkeypatch.setattr(cfg, "get_config", _get)
     assert user_is_privileged(_Event())
 
+
 class _Bot:
     """记录 bot.send 的桩：只关心「发了什么」，不关心发送链路。"""
 
@@ -154,3 +156,38 @@ def test_send_progress_respects_group_switch(monkeypatch) -> None:
     bot = _Bot()
     asyncio.run(send_progress(bot, _Event(), "正在出图"))
     assert bot.sent == []
+
+
+# ── 模式关键词拦截 ────────────────────────────────────────────────
+# 今日/昨日/本周/赛季/对局/单局 的后端接口没有 game_mode 参数，
+# 「竞技」不含 # 会被当成非法战网 ID 丢掉，用户拿到全模式混算的图却以为筛过了。
+
+def _mode_ev(text: str) -> _Event:
+    ev = _Event()
+    ev.text = text
+    return ev
+
+
+@pytest.mark.parametrize("text", ["竞技", "快速", " 竞技 "])
+def test_mode_filter_blocks_known_keywords(text: str) -> None:
+    message = mode_filter_message(_mode_ev(text), "今日总结", "混算")
+    assert message is not None
+    assert "不支持按模式筛选" in message
+    assert "ow数据 竞技" in message
+
+
+def test_mode_filter_accepts_english_keywords() -> None:
+    assert mode_filter_message(_mode_ev("competitive"), "本周总结", "混算") is not None
+    assert mode_filter_message(_mode_ev("QUICK"), "本周总结", "混算") is not None
+
+
+def test_mode_filter_passes_plain_query() -> None:
+    """没有模式关键词时照常放行（含战网 ID 与英雄名）。"""
+    assert mode_filter_message(_mode_ev(""), "今日总结", "混算") is None
+    assert mode_filter_message(_mode_ev("玩家A#1234"), "今日总结", "混算") is None
+    assert mode_filter_message(_mode_ev("源氏 3"), "单局", "混算") is None
+
+
+def test_mode_filter_does_not_block_other_words() -> None:
+    """只认整词：昵称里带「竞技」不该被拦。"""
+    assert mode_filter_message(_mode_ev("竞技场之王#1234"), "今日总结", "混算") is None

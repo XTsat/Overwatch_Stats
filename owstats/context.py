@@ -14,6 +14,7 @@ from gsuid_core.models import Event
 from . import accounts as acc_db
 from . import config as cfg
 from . import violation
+from .args import tokenize
 from .backend import request_image
 from .const import DEFAULT_TIMEOUT
 from .reply import send_image, send_text
@@ -25,6 +26,10 @@ _PROGRESS_ICONS = {
     "emoji": "⏳",
     "text": "",
 }
+
+# 「快速/竞技」这两个关键词能真正生效的指令才有 game_mode 参数；
+# 下面这些聚合类指令见到它们要明确拒绝，而不是静默丢掉参数。
+_MODE_FILTER_KEYWORDS = frozenset({"快速", "竞技", "quick", "competitive"})
 
 
 def is_valid_bnet_id(text: str) -> bool:
@@ -87,6 +92,28 @@ def maintenance_message(ev: Event) -> str | None:
     if user_is_privileged(ev):
         return None
     return str(cfg.get_config("maintenance_tip") or "🛠 正在维护，稍后再试")
+
+
+def mode_filter_message(ev: Event, command: str, reason: str) -> str | None:
+    """这些指令没法按模式筛，参数里出现「快速/竞技」时给一句明确说明。
+    今日 / 昨日 / 本周 / 赛季 / 对局 / 单局 走的是后端按时间范围聚合的图，
+    那批接口没有 ``game_mode`` 参数——快速和竞技本来就混在同一段时间里。
+    而「竞技」不含 ``#``，不拦的话会被 ``resolve_target`` 当非法战网 ID 丢掉，
+    用户拿到一张全模式混算的图却以为是筛过的。
+
+    能真正筛模式的指令（数据 / 分布 / banpick / 英雄 / 强度 / 云图）不要调用这里。
+    """
+    for token in tokenize(ev.text):
+        if token.lower() in _MODE_FILTER_KEYWORDS:
+            return (
+                f"⚠️ {command}不支持按模式筛选：{reason}\n"
+                "要只看某一模式，请用这些指令：\n"
+                "• 强度：ow竞技强度 / ow快速强度\n"
+                "• 云图：ow竞技云图 / ow快速云图\n"
+                "• 榜单：owbanpick 竞技 / ow分布 竞技\n"
+                "• 玩家卡片：ow数据 竞技"
+            )
+    return None
 
 
 async def send_progress(bot: Bot, ev: Event, text: str) -> None:

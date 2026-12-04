@@ -84,8 +84,8 @@ async def sync_backend_pool(*, restart_when_empty: bool = True, reason: str = ""
                 return f"账号池已写入并重启后端（{len(pool_rows)} 个账号）"
             logger.warning(f"[OverwatchStats] 账号池写入成功但重启失败: {result.message}")
             return f"账号池已写入，但重启后端失败：{result.message}"
-        logger.info(f"[OverwatchStats] 账号池已更新({reason})，{len(accounts)} 个账号，下次重启生效")
-        return f"账号池已更新（{len(accounts)} 个账号），下次重启后端生效"
+        logger.info(f"[OverwatchStats] 账号池已更新({reason})，{len(pool_rows)} 个账号，下次重启生效")
+        return f"账号池已更新（{len(pool_rows)} 个账号），下次重启后端生效"
 
 
 def schedule_pool_sync(*, reason: str = "") -> None:
