@@ -38,14 +38,19 @@ _UI_STATE_REASON_MAX = 120
 # AstrBot 默认 PyPI 镜像源
 _DEFAULT_PYPI_INDEX = "https://mirrors.aliyun.com/pypi/simple/"
 
-def _load_state_hint(data_dir: Path) -> str:
-    """读取上次部署结果（后端状态文案），读不到返回空串。"""
+def _load_state_payload(data_dir: Path) -> dict:
+    """读取上次部署结果文件（``backend_state.json``），读不到返回空字典。"""
     try:
         raw = (data_dir / "backend_state.json").read_text(encoding="utf-8")
         payload = json.loads(raw)
     except (OSError, ValueError):
-        return ""
-    return str(payload.get("ui_state") or "")
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _load_state_hint(data_dir: Path) -> str:
+    """读取上次部署结果（后端状态文案），读不到返回空串。"""
+    return str(_load_state_payload(data_dir).get("ui_state") or "")
 
 
 def read_core_ai_credentials() -> dict[str, str]:
@@ -274,6 +279,32 @@ class DeployManager:
     def _is_deployed(self) -> bool:
         """后端代码与虚拟环境是否都已就位（不检查进程）。"""
         return (self._backend_dir / "run.py").exists() and venv_ops.exists(self._venv_dir)
+
+    @property
+    def is_deployed(self) -> bool:
+        """代码与虚拟环境是否就位（不看进程）：只差启动时用它决定「起」还是「装」。"""
+        return self._is_deployed()
+
+    @property
+    def ui_state(self) -> str:
+        """给用户看的状态文案（含上次失败原因），``owstats/autodeploy.py`` 也读它。"""
+        return self._ui_state_for_runtime(keep_failure=True)
+
+    def last_failure(self) -> tuple[str, float]:
+        """上次安装失败的原因与落盘时间；没失败过返回 ``("", 0.0)``。
+
+        读的是 ``backend_state.json``：进程重启 / 插件热重载后仍然有效，
+        按需自动安装据此判断「刚失败过，先别急着再跑一遍几分钟的安装」。
+        """
+        payload = _load_state_payload(self._data_dir)
+        ui_state = str(payload.get("ui_state") or "")
+        if not ui_state.startswith(UI_STATE_FAILED_PREFIX):
+            return "", 0.0
+        try:
+            failed_at = float(payload.get("updated_at") or 0.0)
+        except (TypeError, ValueError):
+            failed_at = 0.0
+        return ui_state[len(UI_STATE_FAILED_PREFIX):], failed_at
 
     def _auto_follow_values(self) -> dict[str, object]:
         """按「自动跟随」开关算出当前生效的赛季与赛事年份。
@@ -719,14 +750,13 @@ class DeployManager:
     async def maybe_auto_start(self) -> None:
         """插件加载时准备后端（自托管模式下才有意义）。
 
-        - 显式「一键安装」（``ow后端部署``）被触发：跑一次部署，已部署则只启动；
-        - 否则：未部署则完整部署，已部署只启动；
-        - 上次自动安装失败过就不再自动重试，等用户执行 ``ow后端部署``——
-          否则每次保存配置（= 热重载插件）都会重跑一遍耗时数分钟的下载。
+        - 显式「一键安装」请求被触发：跑一次部署，已部署则只启动；
+        - 已部署：只启动（秒级），不碰 git / pip；
+        - **未部署：这里不装**——首次安装改为「按需触发」，等第一条需要后端的
+          指令进来时由 ``owstats/autodeploy.py`` 在后台装。装完插件 Core 不再
+          卡在几分钟的 clone/pip 上，用户也能立刻看到「正在安装」的提示。
 
         仅执行一次；「后端地址」填了（manual）就什么都不做，由用户自己维护后端。
-        原来这里还有一个「启动时自动准备后端」开关，已删除：默认装完即可用，
-        想手动管理的人直接填后端地址即可，不需要先关开关。
         """
         # 账号池来自数据库：先物化一次，后面「有没有账号」的判断才准
         await self.refresh_accounts()
@@ -743,45 +773,23 @@ class DeployManager:
             await self._handle_install_request()
             return
 
-        last_failed = self._ui_state.startswith(UI_STATE_FAILED_PREFIX)
-        if last_failed and not self._is_deployed():
-            logger.info(
-                "[OverwatchStats] 上次自动安装失败，跳过自动重试"
-                "（执行 /ow后端部署 可重试，详情看 /ow后端日志）"
-            )
-            return
-
         if not self._is_deployed():
-            logger.info("[OverwatchStats] 未填写后端地址，开始首次部署后端（耗时数分钟）...")
-            if not config_writer.has_valid_accounts(self._config):
-                logger.warning(
-                    "[OverwatchStats] 数据库里还没有可用的大神账号，后端会先用占位账号启动；"
-                    "有人发 ow扫码 登录后自动生效"
-                )
-            try:
-                result = await self.deploy()
-            except Exception as e:
-                logger.warning(f"[OverwatchStats] 自动安装异常: {e}（可手动执行 /ow后端部署）")
-                return
-            if result.success:
-                logger.info(f"[OverwatchStats] 自动安装成功: {result.message}")
-            else:
-                logger.warning(
-                    f"[OverwatchStats] 自动安装失败: {result.message}"
-                    "（可执行 /ow后端部署 重试，详情看 /ow后端日志）"
-                )
+            logger.info(
+                "[OverwatchStats] 还没部署后端：首条需要后端的指令会自动触发安装"
+                "（也可手动执行 ow后端 部署）"
+            )
             return
 
         logger.info("[OverwatchStats] 后端已就绪，自动启动...")
         try:
             result = await self.start()
         except Exception as e:
-            logger.warning(f"[OverwatchStats] 自动启动异常: {e}（可手动执行 /ow后端部署）")
+            logger.warning(f"[OverwatchStats] 自动启动异常: {e}（可手动执行 ow后端 部署）")
             return
         if result.success:
             logger.info(f"[OverwatchStats] 自动启动成功: {result.message}")
         else:
-            logger.warning(f"[OverwatchStats] 自动启动失败: {result.message}（可手动执行 /ow后端部署）")
+            logger.warning(f"[OverwatchStats] 自动启动失败: {result.message}（可手动执行 ow后端 部署）")
 
     async def _handle_install_request(self) -> None:
         """执行一次显式「一键安装」请求。

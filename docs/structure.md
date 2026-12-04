@@ -47,6 +47,7 @@ OverwatchStats/            # 目录名 = 插件名 = Plugins(name=...)（改一�
 | `owstats/ai_tools.py` | 账号与绑定类 AI 工具（列表只读，切换 / 绑定需二次确认）；import 即注册 | 知识/别名、指令实现 |
 | `owstats/violation.py` | 违规封禁保险（手动标记后禁用该指令 12 小时） | 自动风控 |
 | `owstats/runtime.py` | 运行期单例（部署管理器）与配置快照 | 具体部署动作 |
+| `owstats/autodeploy.py` | 按需自动安装：发请求前探活，探不到就装/起；单飞任务、文件锁、失败冷却 | 具体 git/venv/进程动作（在 `deploy/`）、某个指令特有的逻辑 |
 | `owstats/schema.py` | 建表 + 补列（安装 / 热重载即生效） | 业务查询 |
 | `owstats/admin_models.py` | 把表注册进网页「数据库管理」页 | 表结构定义 |
 | `owstats/help/` | 帮助子系统：`data.py` 指令数据、`render.py` 出图、`icons/` 与 `textures/` 素材、`__init__.py` 注册 `core帮助` | 业务查询 |
@@ -63,13 +64,18 @@ commands/  web/  help/  admin_models.py
         │            │
         ▼            ▼
    context.py   runtime.py   pool.py
-        │            │
-        ▼            ▼
+        │  ╲         │
+        │   ▼        ▼
+        │  autodeploy.py  deploy/
+        ▼            │
   backend.py  accounts.py  migrate.py  reply.py  args.py  ai_limit.py  violation.py
         │
         ▼
      config.py   const.py   net.py
 ```
+
+`autodeploy.py` 在 `context` 与 `deploy/` 之间：它只做「现在该装 / 该起 / 该等」的决策与
+单飞调度，真正的 git / venv / 进程动作仍在 `deploy/`，运维文案仍归 `const`。
 
 - 箭头**单向**：上层可以 import 下层，下层不 import 上层。`config` / `const` 不认识任何人。
 - `ai.py` / `ai_tools.py` 属于入口适配层（与 `commands/` 同级）：`ai_tools.py` 可以 import `commands.account` 里指令与 AI 共用的函数（`format_accounts` / `switch_account`），但指令模块不 import 它们。

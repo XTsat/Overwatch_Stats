@@ -60,8 +60,22 @@ git clone/pull（加速源） → 建 venv → pip install（镜像） → 写�
 | `venv_ops.py` | 建 venv、装依赖 | 异步子进程；`pip_index_url` / `pip_extra_args` 来自配置 |
 | `config_writer.py` | 生成后端 `config.py`（账号池、模型凭据） | **先 `compile()` 校验语法，再 `.tmp` → `replace`**：截断或语法错都会让后端起不来；凭据从数据库与 Core AI 配置取，不打印 |
 | `process_runner.py` | 起 / 停 / 重启后端进程、`/healthz` 轮询、日志 tail | 只能有一个进程实例；停要等退出，超时才 kill |
-| `manager.py` | 编排以上步骤、状态持久化（`backend_state.json`）、模式判定 | 对指令层只暴露 `deploy/start/stop/restart/update/status` |
+| `manager.py` | 编排以上步骤、状态持久化（`backend_state.json`）、模式判定 | 对指令层只暴露 `deploy/start/stop/restart/update/status`；状态文案只从 `ui_state` / `last_failure()` 读 |
 | `uninstaller.py` | 卸载后端目录 | 只删 `data/OverwatchStats/backend/`，不碰插件目录与数据库 |
+
+**什么时候装**（`owstats/autodeploy.py`）：启动钩子只做「已部署就启动」，**不装**——
+否则装完插件 Core 会卡在几分钟的 clone/pip 里。首次安装改为按需触发：每条需要后端的
+指令在发请求前先探一次 `/healthz`，探不到就地装/起，并把「正在安装」用一句话告诉用户。
+
+| 情况（自托管模式，「后端地址」留空） | 动作 |
+|---|---|
+| `/healthz` 通 | 直接发请求 |
+| 代码 + venv 都在、只是进程没起 | 就地 `start()`，通常几秒，成功则本次查询照常继续 |
+| 什么都没有 | 后台跑一次 `deploy()`，本次回复「已开始自动安装」，用户装好后重发 |
+| 已有安装任务在跑（内存任务或 `provisioning.lock`） | 只提示「正在安装中」，不重复 clone/pip |
+| 上次安装失败且未过冷却期（30 分钟） | 只提示失败原因 + 两条出路（`ow后端 部署` 重试 / 填「后端地址」） |
+
+填了「后端地址」= 用户自己维护后端，这里一律跳过，连不上就按 `network_error` 报错。
 
 硬约束：
 

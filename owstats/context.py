@@ -15,6 +15,7 @@ from . import accounts as acc_db
 from . import config as cfg
 from . import violation
 from .args import tokenize
+from .autodeploy import ensure_backend
 from .backend import request_image
 from .const import DEFAULT_TIMEOUT
 from .reply import send_image, send_text
@@ -234,7 +235,8 @@ async def render(
 ) -> bool:
     """请求后端出图并发送。返回是否成功发出。
 
-    统一处理：封禁拦截、进度提示、错误码翻译、软错误（无对局）的友好文案。
+    统一处理：封禁拦截、按需自动安装后端、进度提示、错误码翻译、
+    软错误（无对局）的友好文案。
     """
     banned, remain = violation.check_ban(ev, command or endpoint)
     if banned:
@@ -242,6 +244,11 @@ async def render(
         return False
     if progress:
         await send_progress(bot, ev, progress)
+    # 后端没起来就地装/起（填了「后端地址」的用户不受影响，见 autodeploy.py）
+    ready, hint = await ensure_backend()
+    if not ready:
+        await send_text(bot, ev, hint)
+        return False
     image, error, code = await request_image(endpoint, payload, timeout=timeout)
     if image:
         return await send_image(bot, ev, image)

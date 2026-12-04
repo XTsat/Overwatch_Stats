@@ -54,3 +54,18 @@ FRIENDLY_UPSTREAM_ERRORS: dict[str, str] = {
 
 # 模式文案（错误文案里的 {mode} 占位）
 MODE_LABELS: dict[str, str] = {"quick": "快速", "competitive": "竞技"}
+
+# 按需自动安装（懒部署）的提示文案。见 owstats/autodeploy.py：只在「后端地址」
+# 留空（自托管）且探测不到后端时才会用到，填了地址的用户看的是 network_error。
+MSG_AUTO_INSTALL = (
+    "⏳ 没检测到后端，已开始自动安装（克隆代码 + 建虚拟环境 + 装依赖，首次约 2–3 分钟）。\n"
+    "装好后重新发送本条指令即可，进度看「ow后端 状态」"
+)
+MSG_AUTO_INSTALLING = (
+    "⏳ 后端正在自动安装中（约 2–3 分钟），装好后重新发送本条指令即可，进度看「ow后端 状态」"
+)
+MSG_AUTO_FAILED = (
+    "❌ 上次自动安装后端失败：{reason}\n"
+    "可发「ow后端 部署」重试，或在配置里填写「后端地址」改用现成后端"
+)
+MSG_AUTO_FAILED_UNKNOWN = "❌ 上次自动安装后端失败；可发「ow后端 部署」重试，或填写「后端地址」改用现成后端"

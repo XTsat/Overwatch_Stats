@@ -249,9 +249,13 @@ async def request_json(
     return last
 
 
-async def health_check(timeout: int = 5) -> bool:
-    """探测后端是否活着（不抛异常，失败即 False）。"""
-    base = resolve_backend_url()
+async def health_check(timeout: int = 5, base_url: str = "") -> bool:
+    """探测后端是否活着（不抛异常，失败即 False）。
+
+    ``base_url`` 留空时探当前首选地址；按需自动安装会逐个探候选地址，
+    免得分明有备用后端可达、却因为主地址不在而去装一份本地后端。
+    """
+    base = base_url or resolve_backend_url()
     try:
         async with httpx.AsyncClient(timeout=_timeout(timeout)) as client:
             resp = await client.get(f"{base}/healthz")
