@@ -82,9 +82,19 @@ def test_done_sends_success_message(_clean) -> None:
     session = _session("done", role_id=123, ds_token="T", role_id_source="accounts")
     asyncio.run(qr._watch(_Bot(), _Ev(), session))
     assert len(_clean) == 1
-    assert "登录成功" in _clean[0]
-    assert "123" in _clean[0]
-    assert "accounts" in _clean[0]
+    # 成功只回一句「登录成功」，不再抛 role_id / 识别来源 / 写库过程。
+    assert _clean[0].strip() == "✅ 登录成功！"
+
+
+def test_done_unpaired_hints_bind(_clean, monkeypatch) -> None:
+    async def _unpaired(*args, **kwargs):
+        return qr.pool.accounts.LoginSave(created=True, bnet_id="")
+
+    monkeypatch.setattr(qr.pool, "persist_login", _unpaired)
+    session = _session("done", role_id=123, ds_token="T")
+    asyncio.run(qr._watch(_Bot(), _Ev(), session))
+    assert _clean[0].strip().startswith("✅ 登录成功！")
+    assert "ow绑定" in _clean[0]
 
 
 def test_failed_sends_reason(_clean) -> None:

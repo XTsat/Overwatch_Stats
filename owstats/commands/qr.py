@@ -126,24 +126,18 @@ async def _watch(bot: Bot, ev: Event, session: qr_login.QrSession) -> None:
                 await _push("❌ 拿到 role_id 了，但写入数据库失败，请查看 GsCore 日志", ev=ev)
                 return
             if session.status == "done":
-                source = session.role_id_source or "token"
-                if outcome.paired and outcome.replaced:
-                    where = (
-                        f"已挂到账号【{outcome.bnet_id}】，替换了原来的 role_id {outcome.replaced_role}\n"
-                        "如果不是这个账号，先发「ow账号 序号」切号再扫一次"
+                # 成功就一句话。只有用户确实需要动手的情况才补一行必要的提示，
+                # 不再罗列 role_id / 识别来源 / 写库过程这些内部细节。
+                if not outcome.paired:
+                    hint = "\n还没绑战网 ID：发「ow绑定 昵称#12345」即可。"
+                elif outcome.replaced:
+                    hint = (
+                        f"\n已更新账号【{outcome.bnet_id}】，替换了原来的 role_id；"
+                        "如果不是这个账号，先发「ow账号 序号」切号再扫一次。"
                     )
-                elif outcome.paired:
-                    where = f"已挂到你的账号【{outcome.bnet_id}】"
                 else:
-                    where = (
-                        "但你还**没绑战网 ID**：发「ow绑定 昵称#12345」，"
-                        "战网会补到这条账号上，不用重扫"
-                    )
-                await _push(
-                    f"✅ 登录成功！role_id {session.role_id}（识别来源：{source}）{where}。\n"
-                    "之后「ow赛季」查的就是这个账号。",
-                    ev=ev,
-                )
+                    hint = ""
+                await _push(f"✅ 登录成功！{hint}", ev=ev)
             else:
                 await _push(
                     f"⚠️ 已识别到你的 role_id {session.role_id} 并存下来了，但没拿到 token：{session.message}\n"

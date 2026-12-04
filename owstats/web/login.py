@@ -467,7 +467,7 @@ async function pollQr() {
       document.getElementById('qr-wrap').style.display = 'none';
       qrOut(j.saved === false
         ? '❌ ' + (j.message || '拿到 token 但写入数据库失败')
-        : '✅ 登录成功！role_id ' + j.role_id + ' 与 token 已记到你的账号下，可以回群里查战绩了。', 'ok');
+        : '✅ 登录成功！', 'ok');
       return;
     }
     if (j.status === 'failed' || j.status === 'expired') {
@@ -535,7 +535,7 @@ async function pollPwd() {
       document.getElementById('pwd-cap-wrap').style.display = 'none';
       pwdOut(j.saved === false
         ? '❌ ' + (j.message || '拿到 token 但写入数据库失败')
-        : '✅ 登录成功！role_id ' + j.role_id + ' 与 token 已记到你的账号下，可以回群里查战绩了。', 'ok');
+        : '✅ 登录成功！', 'ok');
       return;
     }
     if (j.status === 'failed' || j.status === 'expired') {
