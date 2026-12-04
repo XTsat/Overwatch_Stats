@@ -4,8 +4,10 @@
 > 绑定战网账号后，群内发 `ow今日` 就能拿到今日战绩图；还能查单局详情、强度指数、英雄云图、省榜与绝活榜。
 > 所有结果都是后端渲染好的图片，插件负责解析指令、调用后端、把图发出去。
 
-本仓库由 AstrBot 版 `astrbot_plugin_overwatch_stats` 移植而来，**只支持 GsCore**。
-原版继续在原仓库维护。
+> **ℹ️ 适用的插件端**
+>
+> - 本仓库面向 **GsCore**（`gsuid_core`），只支持 GsCore。
+> - 面向 **AstrBot** 的插件请到 [astrbot_plugin_overwatch_stats](https://github.com/XTsat/astrbot_plugin_overwatch_stats)。
 
 ---
 
