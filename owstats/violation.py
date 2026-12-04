@@ -19,6 +19,10 @@ from .const import DATA_DIR
 BAN_SECONDS = 12 * 3600
 BAN_FILE: Path = DATA_DIR / "violation_bans.json"
 
+# 管理员按用户 ID 封禁时用的 Bot 占位：那条记录对**所有** Bot 生效。
+# 键格式统一是 ``<bot_id>:<user_id>|<指令>``，自动封禁写真实 bot_id，管理员写 ``*``。
+WILDCARD_BOT = "*"
+
 BAN_MESSAGE = (
     "⛔ 【极少数情况】您之前【{command}】查询返回的图片包含违规内容，"
     "该指令已被自动禁用{remain}。请勿再试，如有疑问请联系管理员。"
@@ -60,6 +64,10 @@ def _ban_key(ev: Event, command: str) -> str:
     return f"{_user_key(ev)}|{command}"
 
 
+def _admin_key(user_id: str, command: str) -> str:
+    return f"{WILDCARD_BOT}:{user_id}|{command}"
+
+
 def remain_text(seconds: int) -> str:
     if seconds <= 0:
         return ""
@@ -71,10 +79,17 @@ def remain_text(seconds: int) -> str:
 
 
 def check_ban(ev: Event, command: str) -> tuple[bool, int]:
-    """返回 ``(是否被封, 剩余秒数)``；过期的记录顺手清掉。"""
+    """返回 ``(是否被封, 剩余秒数)``；过期的记录顺手清掉。
+
+    先查本 Bot 的记录，再查管理员下的全局记录（``WILDCARD_BOT``）——
+    否则 ``ow封禁`` 写进去的键和这里查的键永远对不上，封禁等于没做。
+    """
     bans = _load()
     key = _ban_key(ev, command)
-    stamp = bans.get(key, 0)
+    stamp = bans.get(key) or 0
+    if not stamp:
+        key = _admin_key(str(ev.user_id), command)
+        stamp = bans.get(key) or 0
     if not stamp:
         return False, 0
     elapsed = int(time.time()) - int(stamp)
@@ -104,6 +119,24 @@ def unban(ev: Event, command: str) -> bool:
     return True
 
 
+def ban_user(user_id: str, command: str) -> None:
+    """按用户 ID 封禁（管理员用）：对**所有** Bot 生效，不需要知道 bot_id。"""
+    bans = _load()
+    bans[_admin_key(user_id, command)] = int(time.time())
+    _save(bans)
+
+
+def unban_user(user_id: str, command: str) -> bool:
+    """按用户 ID 解封，返回是否确实解除了。"""
+    bans = _load()
+    key = _admin_key(user_id, command)
+    if key not in bans:
+        return False
+    bans.pop(key, None)
+    _save(bans)
+    return True
+
+
 def list_bans() -> list[tuple[str, str]]:
     """列出当前生效的封禁：``[(用户键, 指令名), ...]``，顺带清理过期项。"""
     bans = _load()
@@ -116,5 +149,8 @@ def list_bans() -> list[tuple[str, str]]:
     result: list[tuple[str, str]] = []
     for key in bans:
         user, _, command = key.partition("|")
+        # 管理员下的全局封禁键是 ``*:<user_id>``，展示时去掉占位符
+        if user.startswith(f"{WILDCARD_BOT}:"):
+            user = user[len(WILDCARD_BOT) + 1 :]
         result.append((user, command))
     return result

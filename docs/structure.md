@@ -47,7 +47,7 @@ OverwatchStats/            # 目录名 = 插件名 = Plugins(name=...)（改一�
 | `owstats/runtime.py` | 运行期单例（部署管理器）与配置快照 | 具体部署动作 |
 | `owstats/schema.py` | 建表 + 补列（安装 / 热重载即生效） | 业务查询 |
 | `owstats/admin_models.py` | 把表注册进网页「数据库管理」页 | 表结构定义 |
-| `owstats/help.py` | 注册到 `core帮助` 的全局帮助 | `ow帮助` 文本 |
+| `owstats/help/` | 帮助子系统：`data.py` 指令数据、`render.py` 出图、`icons/` 与 `textures/` 素材、`__init__.py` 注册 `core帮助` | 业务查询 |
 | `owstats/version.py` | 版本号唯一来源 | — |
 | `owstats/commands/` | 每个文件一个 SV 服务：参数解析 + 调 `context`/`backend` + 发结果 | 跨指令复用的逻辑（提到上层模块） |
 | `owstats/deploy/` | 后端安装与运维子系统（git / venv / 配置写入 / 进程 / 卸载） | 指令文案 |
@@ -57,7 +57,7 @@ OverwatchStats/            # 目录名 = 插件名 = Plugins(name=...)（改一�
 ## 3. 依赖方向
 
 ```
-commands/  web/  help.py  admin_models.py
+commands/  web/  help/  admin_models.py
         │            │
         ▼            ▼
    context.py   runtime.py   pool.py

@@ -1,10 +1,17 @@
-"""管理指令：部署、状态、日志、维护模式、后端运维。
+"""管理指令：后端运维、维护模式、封禁。
 
 GsCore 的权限模型是 ``user_pm``（0 = 主人，数字越大权限越低），
 这里把 SV 的 ``pm`` 设为 1：只有 pm <= 1 的管理员能用。
+
+后端运维只有一条 ``ow后端 <动作>``：9 个子动作（部署 / 状态 / 更新 / 停止 /
+重启 / 日志 / 部署日志 / 连通 / 同步）共用同一套「取管理器 → 报错 → 执行」骨架，
+拆成 9 条指令时这段骨架被复制了 9 遍。``on_command`` 是 startswith，所以老写法
+``ow后端部署``（不带空格）仍然命中，``ev.text`` 正好是「部署」。
 """
 
 from __future__ import annotations
+
+from typing import Awaitable, Callable
 
 from gsuid_core.bot import Bot
 from gsuid_core.models import Event
@@ -18,24 +25,53 @@ from ..runtime import get_manager
 
 sv_ow_admin = SV("ow管理", pm=1, priority=3)
 
+_NO_MANAGER = "❌ 部署子系统未初始化，请重启 GsCore 后再试"
 
-def _manager_or_error():
-    manager = get_manager()
-    if manager is None:
-        return None
-    return manager
+# 帮助里列出的动作顺序：部署排第一，其余按运维习惯
+BACKEND_ACTIONS: tuple[tuple[str, str], ...] = (
+    ("部署", "克隆代码、建虚拟环境、装依赖并启动（首次几分钟）"),
+    ("状态", "查看后端与账号池状态"),
+    ("更新", "拉取最新代码并重启"),
+    ("停止", "停止后端进程"),
+    ("重启", "重启后端进程"),
+    ("日志", "看后端运行日志"),
+    ("部署日志", "看部署过程日志"),
+    ("连通", "探测后端是否可达"),
+    ("同步", "把数据库里的个人账号同步进后端账号池"),
+)
+
+# 动作别名 → 规范名，容错中文说法与英文简写
+_ACTION_ALIASES: dict[str, str] = {
+    "部署": "部署",
+    "安装": "部署",
+    "install": "部署",
+    "deploy": "部署",
+    "状态": "状态",
+    "status": "状态",
+    "更新": "更新",
+    "update": "更新",
+    "停止": "停止",
+    "stop": "停止",
+    "重启": "重启",
+    "restart": "重启",
+    "日志": "日志",
+    "logs": "日志",
+    "部署日志": "部署日志",
+    "连通": "连通",
+    "ping": "连通",
+    "检查": "连通",
+    "同步": "同步",
+    "sync": "同步",
+    "账号同步": "同步",
+}
 
 
-@sv_ow_admin.on_fullmatch("后端部署", block=True)
-async def ow_deploy(bot: Bot, ev: Event):
-    manager = _manager_or_error()
-    if manager is None:
-        await send_text(bot, ev, "❌ 部署子系统未初始化，请重启 GsCore 后再试")
-        return
-    await send_text(bot, ev, "⏳ 开始安装后端：克隆代码 → 建虚拟环境 → 装依赖 → 启动，需要几分钟，完成后会再回复你")
-    result = await manager.deploy()
-    icon = "✅" if result.success else "❌"
-    await send_text(bot, ev, f"{icon} {result.message}")
+async def _usage(bot: Bot, ev: Event) -> None:
+    lines = ["🛠 后端运维：ow后端 <动作>"]
+    lines += [f"  {name:<6}{desc}" for name, desc in BACKEND_ACTIONS]
+    lines.append("")
+    lines.append("例如：ow后端 部署 / ow后端 状态 / ow后端 日志")
+    await send_text(bot, ev, "\n".join(lines))
 
 
 async def _dashen_state() -> str:
@@ -48,11 +84,20 @@ async def _dashen_state() -> str:
     return "还没有人登录（用户发 ow扫码 即可，一人一条）"
 
 
-@sv_ow_admin.on_fullmatch("后端状态", block=True)
-async def ow_status(bot: Bot, ev: Event):
-    manager = _manager_or_error()
+async def _do_deploy(bot: Bot, ev: Event) -> None:
+    manager = get_manager()
     if manager is None:
-        await send_text(bot, ev, "❌ 部署子系统未初始化")
+        await send_text(bot, ev, _NO_MANAGER)
+        return
+    await send_text(bot, ev, "⏳ 开始安装后端：克隆代码 → 建虚拟环境 → 装依赖 → 启动，需要几分钟，完成后会再回复你")
+    result = await manager.deploy()
+    await send_text(bot, ev, ("✅ " if result.success else "❌ ") + result.message)
+
+
+async def _do_status(bot: Bot, ev: Event) -> None:
+    manager = get_manager()
+    if manager is None:
+        await send_text(bot, ev, _NO_MANAGER)
         return
     status = await manager.get_status()
     lines = [
@@ -70,58 +115,98 @@ async def ow_status(bot: Bot, ev: Event):
     await send_text(bot, ev, "\n".join(lines))
 
 
-@sv_ow_admin.on_fullmatch("后端更新", block=True)
-async def ow_update(bot: Bot, ev: Event):
-    manager = _manager_or_error()
+async def _do_update(bot: Bot, ev: Event) -> None:
+    manager = get_manager()
     if manager is None:
-        await send_text(bot, ev, "❌ 部署子系统未初始化")
+        await send_text(bot, ev, _NO_MANAGER)
         return
     await send_text(bot, ev, "⏳ 正在拉取后端更新并重启…")
     result = await manager.update()
     await send_text(bot, ev, ("✅ " if result.success else "❌ ") + result.message)
 
 
-@sv_ow_admin.on_fullmatch("后端停止", block=True)
-async def ow_stop(bot: Bot, ev: Event):
-    manager = _manager_or_error()
+async def _do_stop(bot: Bot, ev: Event) -> None:
+    manager = get_manager()
     if manager is None:
-        await send_text(bot, ev, "❌ 部署子系统未初始化")
+        await send_text(bot, ev, _NO_MANAGER)
         return
     result = await manager.stop()
     await send_text(bot, ev, ("✅ " if result.success else "❌ ") + result.message)
 
 
-@sv_ow_admin.on_fullmatch("后端重启", block=True)
-async def ow_restart(bot: Bot, ev: Event):
-    manager = _manager_or_error()
+async def _do_restart(bot: Bot, ev: Event) -> None:
+    manager = get_manager()
     if manager is None:
-        await send_text(bot, ev, "❌ 部署子系统未初始化")
+        await send_text(bot, ev, _NO_MANAGER)
         return
     await send_text(bot, ev, "⏳ 正在重启后端…")
     result = await manager.restart()
     await send_text(bot, ev, ("✅ " if result.success else "❌ ") + result.message)
 
 
-@sv_ow_admin.on_fullmatch("后端部署日志", block=True)
-async def ow_deploy_log(bot: Bot, ev: Event):
-    manager = _manager_or_error()
+async def _do_log(bot: Bot, ev: Event) -> None:
+    manager = get_manager()
     if manager is None:
-        await send_text(bot, ev, "❌ 部署子系统未初始化")
+        await send_text(bot, ev, _NO_MANAGER)
+        return
+    lines = manager.get_backend_logs(30)
+    text = "\n".join(lines) if lines else "（还没有后端日志）"
+    await send_text(bot, ev, f"📄 最近后端日志\n{text}")
+
+
+async def _do_deploy_log(bot: Bot, ev: Event) -> None:
+    manager = get_manager()
+    if manager is None:
+        await send_text(bot, ev, _NO_MANAGER)
         return
     lines = manager.get_logs(30)
     text = "\n".join(lines) if lines else "（还没有部署日志）"
     await send_text(bot, ev, f"📄 最近部署日志\n{text}")
 
 
-@sv_ow_admin.on_fullmatch("后端日志", block=True)
-async def ow_backend_log(bot: Bot, ev: Event):
-    manager = _manager_or_error()
-    if manager is None:
-        await send_text(bot, ev, "❌ 部署子系统未初始化")
+async def _do_ping(bot: Bot, ev: Event) -> None:
+    from ..backend import health_check, resolve_backend_url
+
+    base = resolve_backend_url()
+    ok = await health_check()
+    await send_text(bot, ev, f"{'✅ 后端可达' if ok else '❌ 后端不可达'}：{base}")
+
+
+async def _do_sync(bot: Bot, ev: Event) -> None:
+    """把数据库里的个人凭据重新物化进后端账号池（查别人时用得上）。"""
+    from ..pool import sync_backend_pool
+
+    await send_text(bot, ev, "⏳ 正在把数据库里的账号同步到后端账号池…")
+    summary = await sync_backend_pool(restart_when_empty=True, reason="手动同步")
+    await send_text(bot, ev, f"✅ {summary}")
+
+
+_BACKEND_HANDLERS: dict[str, Callable[[Bot, Event], Awaitable[None]]] = {
+    "部署": _do_deploy,
+    "状态": _do_status,
+    "更新": _do_update,
+    "停止": _do_stop,
+    "重启": _do_restart,
+    "日志": _do_log,
+    "部署日志": _do_deploy_log,
+    "连通": _do_ping,
+    "同步": _do_sync,
+}
+
+
+@sv_ow_admin.on_command("后端", block=True)
+async def ow_backend(bot: Bot, ev: Event):
+    """``ow后端 <动作>``：一条指令覆盖全部后端运维动作。"""
+    tokens = tokenize(ev.text)
+    if not tokens:
+        await _usage(bot, ev)
         return
-    lines = manager.get_backend_logs(30)
-    text = "\n".join(lines) if lines else "（还没有后端日志）"
-    await send_text(bot, ev, f"📄 最近后端日志\n{text}")
+    # 老写法 ow后端部署日志 会把「部署日志」整段塞进 ev.text，正好是一个动作名
+    action = _ACTION_ALIASES.get(tokens[0])
+    if action is None:
+        await send_text(bot, ev, f"❌ 不认识的动作「{tokens[0]}」\n发「ow后端」看全部动作")
+        return
+    await _BACKEND_HANDLERS[action](bot, ev)
 
 
 @sv_ow_admin.on_command("维护", block=True)
@@ -129,7 +214,7 @@ async def ow_maintenance(bot: Bot, ev: Event):
     tokens = tokenize(ev.text)
     if not tokens:
         state = "开启" if bool(cfg.get_config("maintenance_lock")) else "关闭"
-        await send_text(bot, ev, f"当前维护模式：{state}\n用法：ow管理 维护 开 / 关")
+        await send_text(bot, ev, f"当前维护模式：{state}\n用法：ow维护 开 / 关")
         return
     want = tokens[0] in ("开", "开启", "on", "true", "1")
     cfg.CONFIG.set_config("maintenance_lock", want)
@@ -138,16 +223,23 @@ async def ow_maintenance(bot: Bot, ev: Event):
 
 @sv_ow_admin.on_command("封禁", block=True)
 async def ow_ban(bot: Bot, ev: Event):
+    """不带参数 = 看黑名单（省掉一条独立指令），带参数 = 封禁。"""
     from .. import violation
 
     tokens = tokenize(ev.text)
+    if not tokens:
+        items = violation.list_bans()
+        if not items:
+            await send_text(bot, ev, "当前没有生效中的封禁")
+            return
+        lines = ["⛔ 生效中的封禁"] + [f"• {user} → {cmd}" for user, cmd in items[:30]]
+        await send_text(bot, ev, "\n".join(lines))
+        return
     if len(tokens) < 2:
-        await send_text(bot, ev, "❌ 用法：ow封禁 <用户ID> <指令名>\n如：ow封禁 123456789 单局")
+        await send_text(bot, ev, "❌ 用法：ow封禁 <用户ID> <指令名>\n如：ow封禁 10086 单局")
         return
     user_id, command = tokens[0], tokens[1]
-    bans = violation._load()
-    bans[f"{user_id}|{command}"] = int(__import__("time").time())
-    violation._save(bans)
+    violation.ban_user(user_id, command)
     await send_text(bot, ev, f"⛔ 已禁用用户 {user_id} 的【{command}】（12 小时）")
 
 
@@ -159,62 +251,8 @@ async def ow_unban(bot: Bot, ev: Event):
     if len(tokens) < 2:
         await send_text(bot, ev, "❌ 用法：ow解封 <用户ID> <指令名>")
         return
-    key = f"{tokens[0]}|{tokens[1]}"
-    bans = violation._load()
-    if key in bans:
-        bans.pop(key)
-        violation._save(bans)
-        await send_text(bot, ev, f"✅ 已解封用户 {tokens[0]} 的【{tokens[1]}】")
+    user_id, command = tokens[0], tokens[1]
+    if violation.unban_user(user_id, command):
+        await send_text(bot, ev, f"✅ 已解封用户 {user_id} 的【{command}】")
     else:
-        await send_text(bot, ev, f"ℹ️ 用户 {tokens[0]} 的【{tokens[1]}】当前未被封禁")
-
-
-@sv_ow_admin.on_fullmatch("黑名单", block=True)
-async def ow_ban_list(bot: Bot, ev: Event):
-    from .. import violation
-
-    items = violation.list_bans()
-    if not items:
-        await send_text(bot, ev, "当前没有生效中的封禁")
-        return
-    lines = ["⛔ 生效中的封禁"] + [f"• {user} → {cmd}" for user, cmd in items[:30]]
-    await send_text(bot, ev, "\n".join(lines))
-
-
-@sv_ow_admin.on_fullmatch("后端连通", block=True)
-async def ow_ping(bot: Bot, ev: Event):
-    from ..backend import health_check, resolve_backend_url
-
-    base = resolve_backend_url()
-    ok = await health_check()
-    await send_text(bot, ev, f"{'✅ 后端可达' if ok else '❌ 后端不可达'}：{base}")
-
-
-@sv_ow_admin.on_fullmatch("账号同步", block=True)
-async def ow_sync_accounts(bot: Bot, ev: Event):
-    """把数据库里的个人凭据重新物化进后端账号池（查别人时用得上）。"""
-    from ..pool import sync_backend_pool
-
-    await send_text(bot, ev, "⏳ 正在把数据库里的账号同步到后端账号池…")
-    summary = await sync_backend_pool(restart_when_empty=True, reason="手动同步")
-    await send_text(bot, ev, f"✅ {summary}")
-
-
-@sv_ow_admin.on_fullmatch("管理帮助", block=True)
-async def ow_admin_help(bot: Bot, ev: Event):
-    await send_text(
-        bot,
-        ev,
-        """🛠 管理指令
-ow后端部署      安装并启动后端（首次会跑几分钟）
-ow后端状态      查看后端与账号状态
-ow后端更新      拉取最新代码并重启
-ow后端停止 / ow后端重启
-ow后端部署日志 / ow后端日志
-ow后端连通      探测后端是否可达
-ow账号同步      把数据库里的个人账号同步进后端账号池
-ow维护 开|关    临时关闭普通用户查询
-ow封禁 / ow解封 <用户ID> <指令名>
-ow黑名单        查看生效中的封禁
-""",
-    )
+        await send_text(bot, ev, f"ℹ️ 用户 {user_id} 的【{command}】当前未被封禁")

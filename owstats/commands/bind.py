@@ -99,11 +99,3 @@ async def ow_unbind(bot: Bot, ev: Event):
     else:
         tail = "，你现在没有账号了"
     await send_text(bot, ev, f"✅ 已删除账号【{name}】（含大神登录）{tail}")
-
-
-@sv_ow_bind.on_command(("我的", "mybind"), block=True)
-async def ow_my_bind(bot: Bot, ev: Event):
-    """和「ow账号」同一份视图：一行一个账号，战网 + 大神一起看。"""
-    from .account import render_accounts  # 函数内 import：避免指令模块之间互相依赖
-
-    await render_accounts(bot, ev)

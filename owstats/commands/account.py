@@ -101,9 +101,12 @@ async def _delete(bot: Bot, ev: Event, tokens: list[str]) -> None:
     await send_text(bot, ev, f"✅ 已删除账号【{name}】（含大神登录）{tail}")
 
 
-@sv_ow_account.on_command("账号", block=True)
+@sv_ow_account.on_command(("账号", "我的"), block=True)
 async def ow_accounts(bot: Bot, ev: Event):
-    """用法：``ow账号`` / ``ow账号 2`` / ``ow账号 退登 2`` / ``ow账号 删 2``。"""
+    """用法：``ow账号`` / ``ow我的`` / ``ow账号 2`` / ``ow账号 退登 2`` / ``ow账号 删 2``。
+
+    ``ow我的`` 是历史别名，两者发的本来就是同一份账号列表。
+    """
     tokens = tokenize(ev.text)
     if not tokens:
         await render_accounts(bot, ev)

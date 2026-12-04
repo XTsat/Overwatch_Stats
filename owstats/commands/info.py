@@ -123,15 +123,14 @@ async def ow_esports(bot: Bot, ev: Event):
     await render(bot, ev, "/ow-esports/image", {}, progress="正在获取实时赛事对阵")
 
 
-@sv_ow_info.on_command("活动", block=True)
-async def ow_activities(bot: Bot, ev: Event):
-    await render(bot, ev, "/patch-notes/image", {"patch_kind": "big"}, progress="正在拉取当前版本活动公告")
-
-
-@sv_ow_info.on_command("更新", block=True)
+@sv_ow_info.on_command(("更新", "活动"), block=True)
 async def ow_patch_notes(bot: Bot, ev: Event):
-    tokens = tokenize(ev.text)
-    kind = tokens[0] if tokens else "latest"
+    """``ow更新 [latest|small|big]``；``ow活动`` 是 ``ow更新 big`` 的别名。"""
+    if ev.command == "活动":
+        kind = "big"
+    else:
+        tokens = tokenize(ev.text)
+        kind = tokens[0] if tokens else "latest"
     if kind not in _PATCH_KINDS:
         await send_text(bot, ev, "❌ 参数错误，支持：latest / small / big\n例如：ow更新 small")
         return
@@ -148,17 +147,3 @@ async def ow_banpick(bot: Bot, ev: Event):
     }
     await render(bot, ev, "/ow-hero-pick-rate/image", payload, progress="正在获取天梯选禁用排行")
 
-
-@sv_ow_info.on_command("mappick", block=True)
-async def ow_mappick(bot: Bot, ev: Event):
-    await render(bot, ev, "/patch-notes/image", {"patch_kind": "latest"}, progress="正在检索当前赛季地图池")
-
-
-@sv_ow_info.on_command("皮肤", block=True)
-async def ow_skin(bot: Bot, ev: Event):
-    tokens = tokenize(ev.text)
-    keyword = tokens[0] if tokens else ""
-    label = keyword or "最新"
-    await render(
-        bot, ev, "/ow-shop/image", {}, progress=f"正在检索包含【{label}】的精选皮肤", command="皮肤"
-    )

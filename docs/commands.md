@@ -31,7 +31,7 @@ sv_ow_admin = SV("ow管理", pm=1, priority=3)          # 管理域：只有 pm 
 | 类型 | 语义 | 用在本项目的场景 |
 |---|---|---|
 | `on_command` | **startswith**，后面剩余文本进 `ev.text` | 绝大多数带参数的指令（`ow绑定 昵称#12345`） |
-| `on_fullmatch` | 整条完全相等 | 无参数指令、以及与前缀有包含关系的指令（`ow后端部署` vs `ow后端部署日志`、`ow速查`） |
+| `on_fullmatch` | 整条完全相等 | 无参数指令（`ow速查`、`ow帮助`） |
 | `on_prefix` | 前缀匹配（不带余下文本解析） | 少用，参数解析统一走 `ev.text` |
 | `on_keyword` | 包含即命中 | 不用于指令；会误伤聊天 |
 | `on_regex` | 正则，捕获进 `ev.regex_dict` | 本项目未使用 |
@@ -43,7 +43,7 @@ sv_ow_admin = SV("ow管理", pm=1, priority=3)          # 管理域：只有 pm 
 因此「包含关系」的处理是：
 
 - 短的那条用 `on_command` 时可以共存（`ow扫码` 与 `ow扫码状态` 靠长度排序区分），但**依赖 Core 的排序**，属于隐式约定；
-- 需要精确相等语义、或不想依赖排序时，用 `on_fullmatch`（本项目 `ow后端部署日志` / `ow速查` 都是这么写的）；
+- 需要精确相等语义、或不想依赖排序时，用 `on_fullmatch`（本项目 `ow速查` / `ow帮助` 都是这么写的）；
 - 任何情况下都带 `block=True`，否则同一条消息会被多条指令重复处理。
 
 `block=True` 表示命中后不再派发给同一条消息的后续触发器，本项目所有指令都带 `block=True`。
@@ -68,21 +68,75 @@ async def ow_today(bot: Bot, ev: Event):
   默认标记一变就把列表重排，用户照着列表发的序号就会指向别人。
 - **一行 = 一个账号**（战网 + 它的 role_id/token）。切换只按账号走，赛季自然跟着切；
   不要在指令层再单独维护一份「当前大神」，也不要用 `update_data(user_id, bot_id, ...)`（会改到该用户所有行）。
-- 账号类操作归 `commands/account.py`（`ow账号`）；`ow绑定` / `ow解绑` / `ow我的` 仍在 `commands/bind.py`。
+- 账号类操作归 `commands/account.py`（`ow账号`，`ow我的` 是同一个触发器的别名）；`ow绑定` / `ow解绑` 仍在 `commands/bind.py`。
 - 请求与出图走 `context.render(...)`（含进度提示、超时、错误文案、群级开关）；**命令里禁止直接 `httpx`**。
 - 纯文本回复走 `reply.send_text`，图片走 `reply.send_image`，不要直接 `bot.send`（会绕过 @ 开关与体积保护）。
 - 慢指令（出图、部署、扫码）先回一条进度提示，进度风格由配置 `progress_style` 与群级开关 `progress` 控制，不要在命令里自造。
   默认 `progress_style=none`（不发中间消息）：GsCore 只能发文字，AstrBot 版那种「贴表情」在 GsCore 没有对应下行段类型，见 [`config.md`](config.md)。
 
-## 5. 帮助要三处同步
+## 5. 帮助：一份数据，两条路径
 
-新增 / 删除 / 改名指令时，四处一起改，缺一处就是「用户找不到」：
+帮助内容只写在 `owstats/help/data.py` 的 `HELP_SECTIONS` 里，其余全是它的派生：
 
-1. `owstats/commands/help_command.py` 的 `HELP_TEXT`——`ow帮助` 输出的完整清单；
-2. 同文件的 `QUICK_GUIDE`（`ow速查`）——独立的一句话指南，只列最常用的几条；
-3. `owstats/commands/admin.py` 的 `ow管理帮助` 文本——管理类指令的完整说明，`HELP_TEXT` 里只留一行指路；
-4. `README.md` 的指令表；
-4. `core帮助` 里的插件入口（`help.py` 的 `register_help("OverwatchStats", "ow帮助", ICON)`）——这条只在首次接入时配，指令增删不用动。
+| 输出 | 来源 | 说明 |
+|---|---|---|
+| `ow帮助` | `render_help()` 出的图 | 走 GsCore 的 `get_new_help`，贴图在 `owstats/help/textures/`（`banner_bg.jpg` 是真实游戏截图裁的头图，尺寸固定 1545×380，宽度与宿主默认 banner 一致、高度按版面加高），图标在 `owstats/help/icons/` |
+| `ow帮助`（兜底） | `help_text()` | 渲染失败（缺 Pillow / 宿主 API 变动）时发同一份数据的文本版，内容与图一致 |
+| `ow速查` | `QUICK_GUIDE` | **人工挑过的短清单**，不跟全量表联动 |
+| `core帮助` 入口 | `owstats/help/__init__.py` 的 `register_ow_help()` | 只在首次接入时配，指令增删不用动 |
+
+### 只有一张图，不按权限分版本
+
+**不给管理指令单独做图，也不按 `user_pm` 分版本**：「后端运维」「维护与风控」两组就是
+`HELP_SECTIONS` 里的普通分组，和其余分组一次渲染、一张图。分组不传 `pm`，宿主就不会
+按权限跳过任何一组，所有人（含普通成员）收到的图完全相同，缓存也只有一份。
+
+- 权限靠 `SV(..., pm=1)` 在**触发层**拦，图上只是列出「有这么条指令」，发不动的用户
+  发出来会被权限挡掉——这和「图里藏起来」是两回事；
+- `ADMIN_SECTIONS` 只是为了给文本版单测按标题切一份视图，不参与渲染；
+- 文本兜底与图同源：`help_text()` 直接渲染全量 `HELP_SECTIONS`，不再接受 pm 过滤；
+- 改了 `HELP_SECTIONS` 后让用户**重载插件**——Core 重载时会调 `clean_plugin_help` 清缓存图。
+
+### 子动作收进一条指令
+
+同域的子动作（部署 / 状态 / 更新 / 停止 / 重启 / 日志 / 部署日志 / 连通 / 同步）不要拆成 N 条
+指令：每条都要重复「取管理器 → 判空 → 报错 → 执行」的骨架，`admin.py` 里这段
+曾被复制了 9 遍。正确做法是一条 `on_command("后端")` + 动作表分派：
+
+```python
+@sv_ow_admin.on_command("后端", block=True)
+async def ow_backend(bot: Bot, ev: Event):
+    tokens = tokenize(ev.text)
+    action = _ACTION_ALIASES.get(tokens[0] if tokens else "")
+    if action is None:
+        await _usage(bot, ev)
+        return
+    await _BACKEND_HANDLERS[action](bot, ev)
+```
+
+- `on_command` 是 startswith，所以老写法 `ow后端部署`（不带空格）把「部署」整段
+  塞进 `ev.text`，仍然命中同一个动作——收敛指令不会破坏用户习惯；
+- 动作表 `BACKEND_ACTIONS`（帮助里列什么）与 `_ACTION_ALIASES`（怎么解析）由
+  `tests/test_admin_shape.py` 保证一致，避免「图上写了却发不动」；
+- 别名只许指向已列出的动作，同样有单测盯着。
+
+### 新增 / 删除指令时改两处
+
+1. `owstats/help/data.py` 里对应分组的 `HelpItem`（`eg` **不写 `ow` 前缀**，前缀由宿主按 `force_prefix` 拼）；
+2. `README.md` 的指令表。
+
+数据层的硬约束（`tests/test_help.py` 会检查）：
+
+- 卡片标题按宿主的宽度算法（CJK 1 / 字母数字 0.5 / 其他 0.3）必须 `< 8`，超了会被截成半句；
+- 每张图内 `eg` 不重复——重复条目是凑网格的痕迹，比留白更糟；
+- 每条 `icon` 必须在 `help/icons/<name>.png` 存在；
+- 分组不带 `pm`：带了宿主就会按权限跳过它，图和文本就会各说一套；
+- 别名只列一次：`ow我的` 并进 `ow账号`、`ow活动` 并进 `ow更新`，不再单独占一张卡片；
+- 贴图边距对着宿主几何算：卡片 x 为 `45 + i*490`（490 宽），所以 `item.png` 的可见面板内缩 10px
+  才会在卡片之间留出 20px 缝；`cag_bg.png` 的可见面板也要缩到同样的 `55..1995`，
+  否则标题条贴边、卡片内缩，左右会错位。
+
+渲染参数（列数、副标题、缓存）在 `owstats/help/render.py`。
 
 ## 6. 群级开关
 

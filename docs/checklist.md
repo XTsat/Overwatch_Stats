@@ -20,7 +20,7 @@
 ## 提交前（只在 commit 前查一次，不提交就不用过）
 
 - [ ] README：用户可感知的变化已同步（指令表 / 配置表 / 数据文件表 / 权限表至少一处）
-- [ ] 帮助三处：`HELP_TEXT`、`ow速查`、README 指令表 一致（若改了指令）
+- [ ] 帮助：`owstats/help/data.py` 的条目与 README 指令表一致，`tests/test_help.py` 通过（若改了指令）
 - [ ] 提交信息：Conventional Commits + 内容标准——type 按「使用者得到什么」选、scope 取词表、subject ≤ 28 汉字且只讲一件事、正文只在 diff 看不出来时写
 - [ ] 提交粒度：一个提交一件事，代码与文档同提交，无半成品
 - [ ] 提交前展示：文件清单 + `git diff --stat` + 2–3 个候选标题，已取得本轮明确确认
@@ -29,7 +29,7 @@
 
 ## 按需检查（只在改动涉及该区域时）
 
-- [ ] 改了指令 → 前缀 `ow` 下注册、`block=True`、管理类用 `SV(pm=1)`、包含关系要么靠关键字长度排序要么改 `on_fullmatch`、帮助四处已同步（[`commands.md`](commands.md)）
+- [ ] 改了指令 → 前缀 `ow` 下注册、`block=True`、管理类用 `SV(pm=1)`、包含关系要么靠关键字长度排序要么改 `on_fullmatch`、帮助数据 `help/data.py` 已同步、`ow速查` 是否需要跟着改（[`commands.md`](commands.md)）
 - [ ] 改了配置 → 三处同步（`CONFIG_DEFAULT` + 读取点 + README 表）、有默认值与非法值回退、页面仍是平铺无按钮（[`config.md`](config.md)）
 - [ ] 改了数据表 → 模型有 `extend_existing`、新表进 `schema.MODELS`、注册了 `GsAdminModel`、新列可空（[`database.md`](database.md)）
 - [ ] 改了后端契约 / 部署 → 只用 POST、只认 200、图片校验魔数、错误码进映射表、子进程全异步、状态写进 `backend_state.json`（[`backend.md`](backend.md)）
