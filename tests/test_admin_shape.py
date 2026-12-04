@@ -6,7 +6,8 @@
 
 from __future__ import annotations
 
-from owstats.commands.admin import _ACTION_ALIASES, BACKEND_ACTIONS
+from owstats.accounts import AccountStats
+from owstats.commands.admin import _ACTION_ALIASES, BACKEND_ACTIONS, _bnet_line, _dashen_line
 
 
 def test_every_listed_action_has_handler_name() -> None:
@@ -58,3 +59,27 @@ def test_actions_cover_the_old_command_set() -> None:
         assert suffix in _ACTION_ALIASES, f"{command} 没有对应动作"
         covered.add(_ACTION_ALIASES[suffix])
     assert len(covered) == len(old_commands), "有两个旧指令映射到同一个动作，说明合并时丢了东西"
+
+
+# ── 状态面板的两行统计 ────────────────────────────────────────
+
+
+def test_dashen_line_ignores_bnet_only_accounts() -> None:
+    """只绑战网、没扫码的用户不算「已登录大神」。"""
+    stats = AccountStats(total=8, bnet_bound=3, dashen_logged=2, dashen_ready=2)
+    assert _dashen_line(stats) == "已登录 2 人，其中 2 个凭据可用"
+
+
+def test_dashen_line_without_token() -> None:
+    stats = AccountStats(total=2, bnet_bound=2, dashen_logged=1, dashen_ready=0)
+    assert "都缺 token" in _dashen_line(stats)
+
+
+def test_dashen_line_empty() -> None:
+    assert "还没有人登录" in _dashen_line(AccountStats())
+
+
+def test_bnet_line_counts_and_ready_split() -> None:
+    assert _bnet_line(AccountStats()).startswith("还没有人绑定")
+    stats = AccountStats(total=5, bnet_bound=4, dashen_logged=2, dashen_ready=2)
+    assert _bnet_line(stats) == "已绑定 4 个，其中 2 个能查赛季"

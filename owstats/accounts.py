@@ -373,7 +373,38 @@ def _safe_account_name(name: str, role_id: int, used: set[str] | None = None) ->
     return f"{cleaned[: max(1, 32 - len(suffix))]}{suffix}"
 
 
+@dataclass(frozen=True)
+class AccountStats:
+    """账号池概览：**战网绑定与大神登录分开数**。
+
+    「大神账号」只算有大神凭据（``role_id``）的行。只绑了战网、没扫码登录的
+    用户不算「已登录大神」——混成一个数字会让状态面板报出「已登录 8 人」，
+    而里面一半人其实只绑了个战网。
+    """
+
+    total: int = 0
+    bnet_bound: int = 0
+    dashen_logged: int = 0
+    dashen_ready: int = 0
+
+    @property
+    def bnet_only(self) -> int:
+        """只绑了战网、还没登录大神的人数。"""
+        return max(0, self.bnet_bound - self.dashen_logged)
+
+
+async def account_stats() -> AccountStats:
+    """按上面的口径统计一次账号池（只读一次表）。"""
+    accounts = await all_accounts()
+    return AccountStats(
+        total=len(accounts),
+        bnet_bound=sum(1 for account in accounts if account.bnet_id),
+        dashen_logged=sum(1 for account in accounts if account.has_credential),
+        dashen_ready=sum(1 for account in accounts if account.ready),
+    )
+
+
 async def stats() -> tuple[int, int]:
     """``(账号数, 凭据齐全的账号数)``，给管理指令与状态页用。"""
-    accounts = await all_accounts()
-    return len(accounts), sum(1 for account in accounts if account.ready)
+    snap = await account_stats()
+    return snap.total, snap.dashen_ready

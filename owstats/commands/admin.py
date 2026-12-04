@@ -20,8 +20,10 @@ from gsuid_core.sv import SV
 from .. import accounts as acc_db
 from .. import config as cfg
 from ..args import tokenize
+from ..backend import resolve_backend_url
 from ..reply import send_text
 from ..runtime import get_manager
+from ..version import OverwatchStatsVersion
 
 sv_ow_admin = SV("ow管理", pm=1, priority=3)
 
@@ -74,14 +76,27 @@ async def _usage(bot: Bot, ev: Event) -> None:
     await send_text(bot, ev, "\n".join(lines))
 
 
-async def _dashen_state() -> str:
-    """按数据库里的个人凭据汇总，避免用户看到「已配置」却查不出数据。"""
-    total, ready = await acc_db.stats()
-    if ready:
-        return f"已登录 {total} 人，其中 {ready} 个凭据可用"
-    if total:
-        return f"已登录 {total} 人，但都缺 token（赛季总结还查不了）"
-    return "还没有人登录（用户发 ow扫码 即可，一人一条）"
+def _dashen_line(stats: acc_db.AccountStats) -> str:
+    """「大神账号」那行：**只数真正登录过大神的人**。
+
+    只绑战网的用户不算大神账号（他们会走「战网绑定」那行），否则面板上会出现
+    「已登录 N 人」，而 N 里一半人连大神都没扫过。
+    """
+    if not stats.dashen_logged:
+        return "还没有人登录（用户发 ow扫码 即可，一人一条）"
+    if stats.dashen_ready:
+        return f"已登录 {stats.dashen_logged} 人，其中 {stats.dashen_ready} 个凭据可用"
+    return f"已登录 {stats.dashen_logged} 人，但都缺 token（赛季总结还查不了）"
+
+
+def _bnet_line(stats: acc_db.AccountStats) -> str:
+    """「战网绑定」那行：绑了几个战网、其中几个已经能查赛季。
+
+    措辞与「大神账号：已登录 N 人」对齐——上面是**已登录**，这里是**已绑定**。
+    """
+    if not stats.bnet_bound:
+        return "还没有人绑定（用户发 ow绑定 昵称#12345）"
+    return f"已绑定 {stats.bnet_bound} 个，其中 {stats.dashen_ready} 个能查赛季"
 
 
 async def _do_deploy(bot: Bot, ev: Event) -> None:
@@ -100,15 +115,18 @@ async def _do_status(bot: Bot, ev: Event) -> None:
         await send_text(bot, ev, _NO_MANAGER)
         return
     status = await manager.get_status()
+    stats = await acc_db.account_stats()
     lines = [
         "🛠 后端状态",
         f"• 模式：{'一键托管' if status.mode == 'auto' else '连接已有后端'}",
         f"• 状态：{manager._ui_state_for_runtime(keep_failure=True)}",
-        f"• 地址：http://{status.backend_host}:{status.backend_port}/api/v2",
+        # 显示**可访问**地址：backend_host 可能是 0.0.0.0（监听用），浏览器打不开
+        f"• 地址：{resolve_backend_url()}",
         f"• 进程：{'运行中' if status.process_alive else '未运行'}"
         + (f"（pid {status.process_pid}）" if status.process_pid else ""),
-        f"• 版本：{status.git_commit}",
-        "• 大神账号：" + await _dashen_state(),
+        f"• 后端版本：{status.git_commit}（插件 v{OverwatchStatsVersion}）",
+        f"• 大神账号：{_dashen_line(stats)}",
+        f"• 战网绑定：{_bnet_line(stats)}",
     ]
     if status.last_error:
         lines.append(f"• 最近错误：{status.last_error}")

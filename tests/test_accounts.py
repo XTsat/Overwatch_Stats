@@ -243,6 +243,22 @@ def test_safe_account_name_rules() -> None:
     assert long_name.endswith("-42") and len(long_name) <= 32
 
 
+def test_account_stats_splits_bnet_and_dashen(fake_table) -> None:
+    """只绑战网的人不该被算成「已登录大神」——状态面板曾经把两者混成一个数字。"""
+    fake_table(accounts.OverwatchAccount)
+
+    _bind("1001", "甲#1234")  # 只绑战网，没扫码
+    _bind("1002", "乙#5678")
+    asyncio.run(accounts.save_credential("1002", "onebot", 222, "T"))  # 这位登录过大神
+
+    snap = asyncio.run(accounts.account_stats())
+    assert snap.total == 2
+    assert snap.bnet_bound == 2
+    assert snap.dashen_logged == 1
+    assert snap.dashen_ready == 1
+    assert snap.bnet_only == 1
+
+
 def test_stats(fake_table) -> None:
     fake_table(accounts.OverwatchAccount)
 
