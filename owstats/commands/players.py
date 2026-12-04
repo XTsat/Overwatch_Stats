@@ -52,7 +52,19 @@ def _get_hero(ev: Event) -> str:
     return ""
 
 
-@sv_ow_player.on_command(("数据", "profile"), block=True)
+@sv_ow_player.on_command(
+    "数据",
+    block=True,
+    to_ai="""查询某玩家的详情卡片（段位、核心数据、常玩英雄）。
+用户问「查一下某人数据」「这人什么水平」「我的面板」「看看我的数据」时调用。
+会生成图片资源，需要你立刻发给用户，不要复述图里的数字。
+
+Args:
+    text: 战网 ID，形如 "昵称#12345"，可再带 快速/竞技 选模式；留空 = 查说话人自己。
+          也可以用 at_user_id 指定被 @ 的人。
+""",
+    timeout=600,
+)
 async def ow_profile(bot: Bot, ev: Event):
     blocked = maintenance_message(ev)
     if blocked:
@@ -75,7 +87,20 @@ async def ow_profile(bot: Bot, ev: Event):
     )
 
 
-@sv_ow_match.on_command(("对局", "match"), block=True)
+@sv_ow_match.on_command(
+    "对局",
+    block=True,
+    to_ai="""查询某玩家最近 20 局对局列表；带序号时直接看那一局的详细战绩。
+用户问「最近打了什么」「最近 20 局」「查一下第 3 局」时调用。
+会生成图片资源，需要你立刻发给用户，不要复述图里的数字。
+
+Args:
+    text: 可组合的空白分隔参数，顺序不限：[战网 ID] [英雄名] [序号 1-20]；
+          例如 "玩家#123 猎空" 或 "玩家#123 3"；留空 = 查说话人自己。
+          也可以用 at_user_id 指定被 @ 的人。
+""",
+    timeout=600,
+)
 async def ow_match(bot: Bot, ev: Event):
     """最近对局列表；带序号时直接走单局详情。"""
     blocked = maintenance_message(ev)
@@ -245,7 +270,20 @@ async def _load_reply_image(item: Any) -> bytes | None:
         return None
 
 
-@sv_ow_match.on_command(("单局", "detail"), block=True)
+@sv_ow_match.on_command(
+    "单局",
+    block=True,
+    to_ai="""查询最近对局里第 N 局的详细战绩（多张图：数据、英雄、团战），可带 AI 锐评开关。
+用户问「第 3 局详细数据」「把刚才那局展开看看」「这局谁打得好」时调用。
+会生成多张图片资源，需要你立刻发给用户。
+
+Args:
+    text: 可组合的空白分隔参数：[序号 1-20] [英雄名] [锐评开/锐评关] [全员关]；
+          例如 "3"、"2 猎空 锐评开"；序号默认 1。
+          锐评按用户每天限次，次数用完会只出图不点评。
+""",
+    timeout=900,
+)
 async def ow_match_detail(bot: Bot, ev: Event):
     blocked = maintenance_message(ev)
     if blocked:
@@ -282,7 +320,20 @@ async def ow_match_detail(bot: Bot, ev: Event):
     )
 
 
-@sv_ow_player.on_command(("段位", "rank"), block=True)
+@sv_ow_player.on_command(
+    "段位",
+    block=True,
+    to_ai="""查询某玩家的历史天梯段位记录（各赛季段位变化曲线）。
+用户问「我什么段位」「段位变化」「上个赛季什么分段」时调用。
+会生成图片资源，需要你立刻发给用户，不要复述图里的数字。
+
+Args:
+    text: 可组合的空白分隔参数：[战网 ID] [起始赛季] [结束赛季]；
+          例如 "玩家#123 12 15"；留空 = 查说话人自己。
+          也可以用 at_user_id 指定被 @ 的人。
+""",
+    timeout=600,
+)
 async def ow_rank(bot: Bot, ev: Event):
     blocked = maintenance_message(ev)
     if blocked:
@@ -321,7 +372,20 @@ async def ow_rank(bot: Bot, ev: Event):
     )
 
 
-@sv_ow_player.on_command("同玩", block=True)
+@sv_ow_player.on_command(
+    "同玩",
+    block=True,
+    to_ai="""查询两个人的开黑战绩（同队场次、胜率与配合数据）。
+用户问「我和他一起打得怎么样」「开黑胜率」「我们两个同玩数据」时调用。
+会生成图片资源，需要你立刻发给用户，不要复述图里的数字。
+
+Args:
+    text: 两个战网 ID，空格分隔，例如 "甲#1234 乙#5678"；
+          只给一个时自动和你自己（说话人当前账号）比。
+          也可以只给 at_user_id 一个人，另一个用说话人自己补上。
+""",
+    timeout=600,
+)
 async def ow_sameplay(bot: Bot, ev: Event):
     blocked = maintenance_message(ev)
     if blocked:

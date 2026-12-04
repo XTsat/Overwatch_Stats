@@ -78,6 +78,7 @@ async def ow_today(bot: Bot, ev: Event):
 - 纯文本回复走 `reply.send_text`，图片走 `reply.send_image`，不要直接 `bot.send`（会绕过 @ 开关与体积保护）。
 - 慢指令（出图、部署、扫码）先回一条进度提示，进度风格由配置 `progress_style` 与群级开关 `progress` 控制，不要在命令里自造。
   默认 `progress_style=none`（不发中间消息）：GsCore 只能发文字，AstrBot 版那种「贴表情」在 GsCore 没有对应下行段类型，见 [`config.md`](config.md)。
+- 只读指令在装饰器上挂 `to_ai` 开放给 AI（说明要写清触发语 / 参数 / 返回形态）；写凭据、改群配置、运维类**不挂**。同一触发器靠 `ev.command` 区分模式时不能直接桥接（桥接固定用主关键字），要拆成独立触发器——细则见 [`ai.md`](ai.md) §2 / §9。
 
 ## 5. 帮助：一份数据，两条路径
 

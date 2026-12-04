@@ -76,15 +76,30 @@ class _MessageSegment:
 
 
 _module("gsuid_core.segment", MessageSegment=_MessageSegment)
-class _SV:
-    """SV 的桩：注册装饰器原样返回被装饰函数，这样指令实现可以直接单测。"""
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        pass
+# 触发器注册记录：结构测试用来断言「哪些指令开放给 AI、危险指令是否被排除」。
+SV_CALLS: list[dict[str, Any]] = []
+
+
+class _SV:
+    """SV 的桩：注册装饰器原样返回被装饰函数，并记下触发器的注册参数。"""
+
+    def __init__(self, name: Any = "", **kwargs: Any) -> None:
+        self.name = str(name)
 
     def __getattr__(self, name: str):
         def _decorator(*args: Any, **kwargs: Any):
             def _wrap(func: Any) -> Any:
+                SV_CALLS.append(
+                    {
+                        "sv": self.name,
+                        "type": name,
+                        "keyword": args[0] if args else kwargs.get("keyword"),
+                        "func": getattr(func, "__name__", ""),
+                        "to_ai": str(kwargs.get("to_ai") or ""),
+                        "timeout": kwargs.get("timeout"),
+                    }
+                )
                 return func
 
             return _wrap
@@ -262,3 +277,9 @@ def fake_table(monkeypatch):
         return rows
 
     return _install
+
+
+@pytest.fixture()
+def sv_calls() -> list[dict[str, Any]]:
+    """本进程内注册过的触发器（由 ``_SV`` 桩记录），供 AI 接线结构测试断言。"""
+    return SV_CALLS

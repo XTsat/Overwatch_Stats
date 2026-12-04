@@ -75,9 +75,9 @@ Python ≥3.10（GsCore 容器实测 3.12）、`httpx` 是唯一硬依赖、`ruf
 
 ## 8. AI 集成（GsCore AI Core）
 
-**当前状态：尚未接入**（代码里 0 处 `@ai_tools` / `to_ai`），本节是接入时必守的规则。
+**当前状态：已接入**——27 条只读触发器带 `to_ai`（战绩总结 / 玩家数据 / 进阶图表 / 资讯榜单 / 帮助），知识与别名在 `owstats/ai.py` 注册；运维、登录、绑定、账号删除、群配置、订阅、猜猜一律不接。落地清单见 [`docs/ai.md`](docs/ai.md) §9。
 
-AI 能力的 API 口径**只以官方文档为准**，不凭印象写：<https://docs.sayu-bot.com/AIFeatures/ai_core_api_for_plugins.html>。
+AI 能力的 API 口径**只以官方文档为准**，并以本机运行中的 `gsuid_core` 源码复核（文档滞后处按源码写）：<https://docs.sayu-bot.com/AIFeatures/ai_core_api_for_plugins.html>。
 
 硬约束：
 

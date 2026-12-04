@@ -70,4 +70,9 @@ from . import admin_models as _admin_models  # noqa: E402,F401 - 注册「数据
 from . import commands as _commands  # noqa: E402,F401
 from . import web as _web  # noqa: E402,F401
 
+# AI 知识 / 别名：import 即注册，热重载按 id 覆盖，幂等。
+from .ai import register_ai_meta  # noqa: E402
+
+register_ai_meta()
+
 __all__ = ["OverwatchStatsVersion"]

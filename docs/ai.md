@@ -3,7 +3,7 @@
 > 本文件是 [`../AGENTS.md`](../AGENTS.md) 的细则页：把插件能力接进 GsCore 的 AI —— 触发器桥接、工具注册、知识库 / 别名 / 图片实体、临时 Agent、Skills。
 > 不在自动注入范围内，需要时用 `read` 打开。
 
-**当前状态**：本插件**尚未接入** AI（代码里 0 处 `@ai_tools` / `to_ai`）。本页是接入时必守的规则，不是对现状的描述。
+**当前状态**：本插件已接入**只读指令的 `to_ai` 桥接**（27 条触发器），知识库与别名注册在 [`../owstats/ai.py`](../owstats/ai.py)。本页既描述现状，也是后续加工具时必守的规则；落地范围与「绝不接」清单见 §9。
 
 **权威来源**（写代码前打开对应页，API 口径以官方文档为准，不凭印象写）：
 
@@ -36,11 +36,16 @@
 ```python
 from gsuid_core.ai_core.trigger_bridge import ai_return
 
-@sv_ow_summary.on_command("今日", block=True, to_ai="""
+@sv_ow_summary.on_command(
+    "今日",
+    block=True,
+    to_ai="""
 查询某个战网账号今天的守望先锋战绩图。
 Args:
     text: 战网 ID，形如 "昵称#12345"；留空表示查说话人自己绑定的账号。
-""")
+""",
+    timeout=600,
+)
 async def ow_today(bot: Bot, ev: Event):
     ...
     if not target:
@@ -49,13 +54,16 @@ async def ow_today(bot: Bot, ev: Event):
         return
 ```
 
-机制（`trigger_bridge._register_trigger_as_ai_tool`）：
+机制（按 0.12.4 源码核对，`trigger_bridge._register_trigger_as_ai_tool`）：
 
-- 工具签名固定为 `(ctx, text: str)`，`text` 就是描述里让模型填的那句参数；`to_ai` 的正文是模型看到的**唯一**说明。
-- AI 调用时 `bot` 换成 MockBot：`bot.send` 的图片被收集成资源引用、文本被收集成返回值，**不会真的发到群里**。
-- `ai_return(text)` 只在 AI 调用时有意义：把「结论 / 错误 / 下一步建议」交给模型；真实用户触发时它什么也不做。
+- 工具签名是 `(ctx, text: str, image_id: str = "", audio_id: str = "", at_user_id: str = "")`：`text` 就是要填的那句参数，`at_user_id` 可指定被 @ 的人（会写进 `ev.at` / `ev.at_list`）；`to_ai` 的正文是模型看到的**唯一**说明。
+- `on_command` 的 `text` 是**必填**参数（只有 `on_fullmatch` 默认空串），所以说明里必须写「留空即可 / 不带参数」。
+- AI 调用时 `bot` 换成 MockBot：`bot.send` 的图片登记进 RM 并返回资源 ID、文本被收集成返回值，**不会真的发到群里**；模型随后调内置 `send_message_by_ai` 把图发出去（旧文档里的 `send_trigger_images` 已不存在）。
+- `ai_return(text)` 只在 AI 调用时有意义：把「结论 / 错误 / 下一步建议」交给模型；真实用户触发时它什么也不做。本插件没有额外调用它——`send_text` 发出的文案本来就进返回值。
+- **`timeout` 默认 60 秒且会真的掐断**：出图指令必须按后端耗时显式放宽（本插件统一 600，本周/赛季 900）。
 - 带 `to_ai` 的触发器同时进 MCP 注册表，外部 MCP 客户端也能调。
 - 支持 `covers=[...]`、`aliases=[...]`、`timeout=`、`background=`（后两个只对 AI 调用生效）。
+- 注册发生在**插件加载时**，且要求 Core 已开启 AI；先关后开必须重载插件，否则工具不出现。
 
 写 `to_ai` 的三条：
 
@@ -185,19 +193,24 @@ ai_skill(Path(__file__).parent / "skills")   # import 即注册，热重载幂�
 - 发消息用 `send_message_by_ai` 之前先想清楚是否需要（本项目统一由指令链路发送）。
 - 插件声明里**不要**重复注册同义工具（名字相近会让召回互相打架）。
 
-## 9. 本项目落地清单
+## 9. 本项目落地清单（已实现）
 
-值得接 AI 的（只读、有明确数据边界）：
+27 条只读触发器带 `to_ai`，说明写在各自的装饰器上；`tests/test_ai_wiring.py` 锁住这张清单，改名或悄悄开放新指令都会让它失败。
 
 | 指令 | 方式 |
 |---|---|
-| `ow今日` / `ow昨日` / `ow本周` / `ow赛季` | `to_ai` 桥接（一句话参数够用） |
-| `ow数据` / `ow对局` / `ow单局` / `ow段位` / `ow对比` | `to_ai` 桥接 |
-| `ow快速强度` / `ow竞技云图` / `ow英雄` / `ow分布` | `to_ai` 桥接 |
-| `ow百科` / `ow商店` / `ow赛事` / `ow更新` | `to_ai` 桥接 |
-| `ow帮助` / `ow速查` | `to_ai` 桥接（同时注册成 KP，减少工具调用） |
+| `ow今日` / `ow昨日` / `ow本周` / `ow赛季` | `to_ai`，超时 600 / 本周与赛季 900 |
+| `ow数据` / `ow对局` / `ow单局` / `ow段位` / `ow同玩` | `to_ai`（单局 900） |
+| `ow快速强度` / `ow竞技强度` / `ow快速云图` / `ow竞技云图` / `ow地图云图` / `ow威能` / `ow英雄` / `ow分布` | `to_ai` |
+| `ow百科` / `ow省榜` / `ow绝活榜` / `ow对比` / `ow商店` / `ow赛事` / `ow更新` / `owbanpick` | `to_ai`（对比 900） |
+| `ow帮助` / `ow速查` | `to_ai` + 指令清单 KP（模型可直接答「怎么用」，不必每次都调工具） |
 
-绝不接 AI 的：`ow后端 <动作>`（运维，含同步）、`ow封禁` / `ow解封`、`ow扫码` / `ow登录`（写凭据）、`ow群配置`（改群设置）。
+两条实现约束：
+
+- **不要用 `ev.command` 在同一条触发器里区分模式**：桥接固定把 `ev.command` 设成主关键字（元组里的第一个）。`ow快速强度 / 竞技强度`、`ow快速云图 / 竞技云图` 原先共用一个函数，AI 永远只能拿到「快速」；已拆成两个函数 + 共用 `_strength` / `_treemap` helper。
+- **错误文案不用另写一份**：`send_text` 的内容会被 MockBot 收进返回值，模型能看懂「没绑定」「维护中」「锐评次数用完」并转述给用户。
+
+绝不接 AI 的：`ow绑定` / `ow解绑` / `ow账号`（含切换、退登、删号）/ `ow扫码` / `ow登录` / `ow后端 <动作>`（运维，含同步）/ `ow维护` / `ow封禁` / `ow解封` / `ow群配置` / `ow订阅` / `ow退订` / `ow猜猜`。`ow账号` 的列表本身只读，但同一触发器挂删除与退登分支，整条不开放——宁可让 AI 说「发 `ow账号` 看」。
 
 ## 10. 反例
 

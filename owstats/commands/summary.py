@@ -42,22 +42,72 @@ async def _summary(
     )
 
 
-@sv_ow_summary.on_command("今日", block=True)
+@sv_ow_summary.on_command(
+    "今日",
+    block=True,
+    to_ai="""查询某玩家过去 24 小时的守望先锋战绩总结图（对局数、胜率、英雄、数据亮点）。
+用户问「今天打得怎么样」「今日战绩」「今天赢了几把」「今天上分了吗」时调用。
+会生成图片资源，需要你立刻发给用户，不要复述图里的数字。
+
+Args:
+    text: 战网 ID，形如 "昵称#12345"；留空 = 查说话人自己绑定的账号。
+          也可以用 at_user_id 指定被 @ 的人。
+          不要带「快速」「竞技」：这个接口没有模式参数，带了会被拒绝。
+""",
+    timeout=600,
+)
 async def ow_today(bot: Bot, ev: Event):
     await _summary(bot, ev, "/dashen-summary/today/image", "今日总结", "今日")
 
 
-@sv_ow_summary.on_command("昨日", block=True)
+@sv_ow_summary.on_command(
+    "昨日",
+    block=True,
+    to_ai="""查询某玩家昨天的守望先锋战绩总结图。
+用户问「昨天打得怎么样」「昨日战绩」「昨晚赢了几把」时调用。
+会生成图片资源，需要你立刻发给用户，不要复述图里的数字。
+
+Args:
+    text: 战网 ID，形如 "昵称#12345"；留空 = 查说话人自己。
+          也可以用 at_user_id 指定被 @ 的人；不要带「快速」「竞技」。
+""",
+    timeout=600,
+)
 async def ow_yesterday(bot: Bot, ev: Event):
     await _summary(bot, ev, "/dashen-summary/yesterday/image", "昨日总结", "昨日")
 
 
-@sv_ow_summary.on_command("本周", block=True)
+@sv_ow_summary.on_command(
+    "本周",
+    block=True,
+    to_ai="""查询某玩家本周（周一到今天）的守望先锋战绩总结图。
+用户问「这周打得怎么样」「本周战绩」「一周数据」时调用。
+会生成图片资源，需要你立刻发给用户，不要复述图里的数字。
+
+Args:
+    text: 战网 ID，形如 "昵称#12345"；留空 = 查说话人自己。
+          也可以用 at_user_id 指定被 @ 的人；不要带「快速」「竞技」。
+""",
+    timeout=900,
+)
 async def ow_week(bot: Bot, ev: Event):
     await _summary(bot, ev, "/dashen-summary/week/image", "周度总结", "本周", timeout=900)
 
 
-@sv_ow_summary.on_command("赛季", block=True)
+@sv_ow_summary.on_command(
+    "赛季",
+    block=True,
+    to_ai="""查询某玩家整赛季的长图总结（战绩、英雄、段位变化）。
+用户问「这赛季怎么样」「赛季总结」「整个赛季的战绩」时调用。
+需要该用户已经发过 ow扫码 登录大神账号，否则会被拦下并提示先登录——遇到这个提示就转告用户，不要自己补参数。
+会生成图片资源，需要你立刻发给用户，不要复述图里的数字。
+
+Args:
+    text: 赛季号（纯数字，如 "15"）或战网 ID，两者可一起给，例如 "玩家#123 15"；
+          留空 = 说话人当前账号的本赛季。
+""",
+    timeout=900,
+)
 async def ow_season(bot: Bot, ev: Event):
     """赛季总结长图：上游要求直接传 token + role_id，用**当前账号**的凭据。
 
