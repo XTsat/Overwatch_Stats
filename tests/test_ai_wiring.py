@@ -39,13 +39,17 @@ BRIDGED = {
     "ow_banpick",
     "ow_help",
     "ow_quick_guide",
+    "ow_qr_login",
 }
 
-# 这些 SV 管着写凭据 / 写用户数据 / 运维动作，绝不允许 AI 触发。
-FORBIDDEN_SVS = {"ow管理", "ow登录", "ow扫码", "ow绑定", "ow群配置", "ow账号", "ow订阅", "ow猜猜"}
+# 这些 SV 管着写用户数据 / 运维动作，或同一触发器里有不可逆分支，绝不整条交给 AI。
+FORBIDDEN_SVS = {"ow管理", "ow登录", "ow绑定", "ow群配置", "ow账号", "ow订阅", "ow猜猜"}
 
 # 只返回文本、没有图片产出的工具。
 TEXT_ONLY = {"ow_quick_guide"}
+
+# 不走后端出图的工具：不需要 600 秒，但也要比宿主默认 60 秒宽松（启动浏览器）。
+FAST_LOCAL = {"ow_help", "ow_quick_guide", "ow_qr_login"}
 
 
 def _bridged(calls: list[dict]) -> dict[str, dict]:
@@ -81,9 +85,11 @@ def test_image_tools_tell_the_model_what_they_return(sv_calls) -> None:
 def test_long_backend_calls_override_the_default_timeout(sv_calls) -> None:
     """宿主默认 60 秒超时；出图任务必须显式放宽，否则必然被中途掐断。"""
     for name, call in _bridged(sv_calls).items():
-        if name in {"ow_help", "ow_quick_guide"}:
+        if name in FAST_LOCAL:
             continue
         assert (call["timeout"] or 0) >= 600, f"{name} 的超时不够后端出图"
+    target = {call["func"]: call["timeout"] for call in sv_calls if call["func"] in FAST_LOCAL}
+    assert target["ow_qr_login"] == 300, "扫码要启动浏览器，超时不能只给默认 60 秒"
     slow = {call["func"]: call["timeout"] for call in sv_calls if call["func"] in {"ow_week", "ow_season"}}
     assert slow == {"ow_week": 900, "ow_season": 900}
 

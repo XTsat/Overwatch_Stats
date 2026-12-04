@@ -20,36 +20,53 @@ _LOGOUT_WORDS = ("退登", "退出")
 _DELETE_WORDS = ("删", "删除")
 
 
-def _state(account: acc_db.Account) -> str:
+def account_state(account: acc_db.Account) -> str:
+    """一个账号的登录状态（``ow账号`` 列表与 AI 工具共用）。"""
     if not account.has_credential:
         return "还没登录大神（发 ow扫码，会挂到这个账号）"
     token = "token ✅" if account.has_token else "缺 token ⚠️（发 ow登录 补上）"
     return f"大神 role_id {account.role_id}，{token}"
 
 
-async def render_accounts(bot: Bot, ev: Event) -> None:
-    """渲染「我的账号」列表（``ow账号`` 与 ``ow我的`` 共用）。"""
-    items = await acc_db.list_accounts(ev.user_id, ev.bot_id)
+def format_accounts(items: list[acc_db.Account]) -> str:
+    """账号列表文本；列表为空时给绑定/扫码两步引导。"""
     if not items:
-        await send_text(
-            bot,
-            ev,
-            "你还没有账号。\n1. ow绑定 昵称#12345（必做）\n2. ow扫码 登录大神（赛季总结需要）",
-        )
-        return
+        return "你还没有账号。\n1. ow绑定 昵称#12345（必做）\n2. ow扫码 登录大神（赛季总结需要）"
 
     lines = ["🗂 我的账号"]
     for index, account in enumerate(items, 1):
         mark = " ← 当前" if account.is_default else ""
         name = account.bnet_id or "（未绑定战网）"
         lines.append(f"  {index}. {name}{mark}")
-        lines.append(f"       └ {_state(account)}")
+        lines.append(f"       └ {account_state(account)}")
 
     lines.append("")
     lines.append("切换：ow账号 序号　退出大神登录：ow账号 退登 序号　删除账号：ow账号 删 序号")
     if any(not account.bnet_id for account in items):
         lines.append("💡 带「未绑定战网」的账号只能查赛季，发「ow绑定 昵称#12345」会补到它上面")
-    await send_text(bot, ev, "\n".join(lines))
+    return "\n".join(lines)
+
+
+async def switch_account(ev: Event, index: int) -> tuple[acc_db.Account | None, str]:
+    """切换当前账号（``ow账号 序号`` 与 AI 的切换工具共用）。
+
+    返回 ``(切换后的账号, 错误文案)``，两者不会同时有值。
+    """
+    items = await acc_db.list_accounts(ev.user_id, ev.bot_id)
+    if not items:
+        return None, "你还没有账号，先发「ow绑定 昵称#12345」"
+    if not 1 <= index <= len(items):
+        return None, f"❌ 序号超出范围：你当前有 {len(items)} 个账号"
+    switched = await acc_db.set_default(ev.user_id, ev.bot_id, index)
+    if switched is None:
+        return None, "❌ 切换失败，请稍后重试"
+    return switched, ""
+
+
+async def render_accounts(bot: Bot, ev: Event) -> None:
+    """渲染「我的账号」列表（``ow账号`` 与 ``ow我的`` 共用）。"""
+    items = await acc_db.list_accounts(ev.user_id, ev.bot_id)
+    await send_text(bot, ev, format_accounts(items))
 
 
 def _parse_index(tokens: list[str], offset: int = 0) -> int | None:
@@ -123,21 +140,14 @@ async def ow_accounts(bot: Bot, ev: Event):
         await _usage(bot, ev)
         return
 
-    items = await acc_db.list_accounts(ev.user_id, ev.bot_id)
-    if not items:
-        await send_text(bot, ev, "你还没有账号，先发「ow绑定 昵称#12345」")
+    switched, error = await switch_account(ev, index)
+    if error:
+        await send_text(bot, ev, error)
         return
-    if not 1 <= index <= len(items):
-        await send_text(bot, ev, f"❌ 序号超出范围：你当前有 {len(items)} 个账号")
-        return
-
-    switched = await acc_db.set_default(ev.user_id, ev.bot_id, index)
-    if switched is None:
-        await send_text(bot, ev, "❌ 切换失败，请稍后重试")
-        return
+    assert switched is not None
     name = switched.bnet_id or "未绑定战网的账号"
     await send_text(
         bot,
         ev,
-        f"✅ 当前账号已切到【{name}】\n   {_state(switched)}\n之后「ow今日」「ow赛季」都查这个账号",
+        f"✅ 当前账号已切到【{name}】\n   {account_state(switched)}\n之后「ow今日」「ow赛季」都查这个账号",
     )

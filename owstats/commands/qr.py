@@ -171,7 +171,19 @@ async def _watch(bot: Bot, ev: Event, session: qr_login.QrSession) -> None:
         _watchers.pop(key, None)
 
 
-@sv_ow_qr.on_command("扫码", block=True)
+@sv_ow_qr.on_command(
+    "扫码",
+    block=True,
+    to_ai="""发起大神账号扫码登录：生成登录二维码发给用户，扫完自动识别 role_id 并换 token。
+用户说「我要登录大神」「赛季查不了，要扫码」「token 过期了」「扫码登录」时调用。
+二维码必须由用户本人用大神 App 扫并在手机上点确认；token 不经过聊天，AI 也不能代填。
+会生成二维码图片资源，需要你立刻发给用户；扫码进度与结果由插件在后台直接发到本会话。
+
+Args:
+    text: 无需参数，留空即可。
+""",
+    timeout=300,
+)
 async def ow_qr_login(bot: Bot, ev: Event):
     """用法：ow扫码
 

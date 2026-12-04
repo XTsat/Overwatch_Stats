@@ -108,6 +108,27 @@ class _SV:
 
 
 _module("gsuid_core.sv", SV=_SV, Plugins=_Any)
+
+# ── GsCore AI Core 桩：知识/别名/工具注册与 LLM 上下文 ──────────
+_module("gsuid_core.ai_core")
+sys.modules["gsuid_core.ai_core"].__path__ = []  # type: ignore[attr-defined]
+_module("gsuid_core.ai_core.models", KnowledgePoint=lambda **kwargs: dict(kwargs), ToolContext=_Any)
+
+
+def _ai_tools(func: Any = None, **kwargs: Any) -> Any:
+    """``@ai_tools`` 的桩：原样返回函数，测试直接调用工具函数本身。"""
+    if func is None:
+        return lambda inner: inner
+    return func
+
+
+_module(
+    "gsuid_core.ai_core.register",
+    ai_tools=_ai_tools,
+    ai_entity=lambda *args, **kwargs: None,
+    ai_alias=lambda *args, **kwargs: None,
+)
+_module("pydantic_ai", RunContext=_Any)
 _module("gsuid_core.server", on_core_start=lambda *a, **k: (lambda f: f), on_core_start_before=lambda *a, **k: (lambda f: f))
 class _FakeApp:
     """FastAPI app 的桩：记录注册的路由装饰器即可。"""

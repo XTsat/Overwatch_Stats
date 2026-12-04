@@ -19,6 +19,38 @@ def _parse_index(text: str) -> int | None:
     return int(raw) if raw.isdigit() else None
 
 
+async def bind_account(ev: Event, bnet_id: str) -> str:
+    """绑定一个战网 ID，返回给用户的结论文案（``ow绑定`` 与 AI 工具共用）。
+
+    错误也用返回值表达：没绑成时返回可直接展示的说明。
+    """
+    if not is_valid_bnet_id(bnet_id):
+        return "❌ 战网 ID 格式不对，应为「昵称#数字」，例如 玩家#12345（严格区分大小写）"
+
+    before = await acc_db.list_accounts(ev.user_id, ev.bot_id)
+    pending = [account for account in before if not account.bnet_id]
+    result = await acc_db.add_bnet(ev.user_id, ev.bot_id, bnet_id)
+
+    if result == "exists":
+        return f"ℹ️ 你已经绑过【{bnet_id}】了，发「ow账号」可切换当前账号"
+    if result == "full":
+        return f"❌ 一个最多 {acc_db.MAX_ACCOUNTS} 个账号，先发「ow账号 删 序号」删掉不用的"
+
+    after = await acc_db.list_accounts(ev.user_id, ev.bot_id)
+    index = next((i for i, account in enumerate(after, 1) if account.bnet_id == bnet_id), 0)
+    paired = pending[0] if pending and len(pending) == 1 else None
+    if paired is not None and paired.has_credential:
+        return (
+            f"✅ 绑定成功！【{bnet_id}】已补到你之前登录的大神账号上"
+            f"（role_id {paired.role_id}），现在可以直接查赛季了"
+        )
+
+    current = next((account for account in after if account.is_default), None)
+    if result == "added_default" or current is None:
+        return f"✅ 绑定成功！关联战网账号【{bnet_id}】（当前账号）"
+    return f"✅ 已新增第 {index} 个账号：【{bnet_id}】\n当前账号仍是【{current.bnet_id}】，切过去发「ow账号 {index}」"
+
+
 @sv_ow_bind.on_command(("绑定", "bind"), block=True)
 async def ow_bind(bot: Bot, ev: Event):
     tokens = tokenize(ev.text)
@@ -28,47 +60,7 @@ async def ow_bind(bot: Bot, ev: Event):
     if not bnet_id:
         await send_text(bot, ev, "❌ 绑定失败！请给出规范战网 ID（严格区分大小写）\n格式：ow绑定 昵称#12345")
         return
-    if not is_valid_bnet_id(bnet_id):
-        await send_text(bot, ev, "❌ 战网 ID 格式不对，应为「昵称#数字」，例如 玩家#12345（严格区分大小写）")
-        return
-
-    before = await acc_db.list_accounts(ev.user_id, ev.bot_id)
-    pending = [account for account in before if not account.bnet_id]
-    result = await acc_db.add_bnet(ev.user_id, ev.bot_id, bnet_id)
-
-    if result == "exists":
-        await send_text(bot, ev, f"ℹ️ 你已经绑过【{bnet_id}】了，发「ow账号」可切换当前账号")
-        return
-    if result == "full":
-        await send_text(
-            bot,
-            ev,
-            f"❌ 一个最多 {acc_db.MAX_ACCOUNTS} 个账号，先发「ow账号 删 序号」删掉不用的",
-        )
-        return
-
-    after = await acc_db.list_accounts(ev.user_id, ev.bot_id)
-    index = next((i for i, account in enumerate(after, 1) if account.bnet_id == bnet_id), 0)
-    paired = pending[0] if pending and len(pending) == 1 else None
-    if paired is not None and paired.has_credential:
-        await send_text(
-            bot,
-            ev,
-            f"✅ 绑定成功！【{bnet_id}】已补到你之前登录的大神账号上"
-            f"（role_id {paired.role_id}），现在可以直接查赛季了",
-        )
-        return
-
-    current = next((account for account in after if account.is_default), None)
-    if result == "added_default" or current is None:
-        await send_text(bot, ev, f"✅ 绑定成功！关联战网账号【{bnet_id}】（当前账号）")
-        return
-    await send_text(
-        bot,
-        ev,
-        f"✅ 已新增第 {index} 个账号：【{bnet_id}】\n"
-        f"当前账号仍是【{current.bnet_id}】，切过去发「ow账号 {index}」",
-    )
+    await send_text(bot, ev, await bind_account(ev, bnet_id))
 
 
 @sv_ow_bind.on_command(("解绑", "unbind"), block=True)

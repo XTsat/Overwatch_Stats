@@ -1,7 +1,8 @@
-"""AI 知识注册：让 GsCore 的 AI 记住本插件的指令、账号链路与限制。
+"""AI 注册：知识、别名，以及账号类专用工具。
 
-工具能力写在指令自己的 ``to_ai`` 上；这里只注册「不随时间变化」的知识与别名，
-避免模型为了回答「怎么用」「为什么查不了」去调一次出图工具。
+多数能力写在指令自己的 ``to_ai`` 上；账号列表 / 切换因为原触发器混着删除与退登，
+拆到 ``ai_tools.py`` 里做成两个 ``@ai_tools``（列表只读、切换需二次确认）。
+这里只注册「不随时间变化」的知识与别名，避免模型为了回答「怎么用」去调出图工具。
 """
 
 from __future__ import annotations
@@ -41,7 +42,8 @@ def knowledge_points() -> list[dict[str, Any]]:
             "plugin": PLUGIN_NAME,
             "title": "守望先锋 · 绑定与登录链路",
             "content": (
-                "1. 第一次用先发 ow绑定 昵称#12345；战网 ID 严格区分大小写，全角 ＃ 也认。\n"
+                "1. 第一次用先发 ow绑定 昵称#12345；战网 ID 严格区分大小写，全角 ＃ 也认。"
+                "AI 代绑会先复述战网 ID，用户确认后才新增账号。\n"
                 "2. 一个用户可以绑多个账号：ow账号 查看列表，ow账号 序号 切换当前账号。\n"
                 "3. ow今日 / ow昨日 / ow本周 / ow数据 / ow对局 / ow段位 / 同玩 / 对比 等只读查询"
                 "只要绑了战网 ID 就能查，不需要大神登录。\n"
@@ -49,8 +51,9 @@ def knowledge_points() -> list[dict[str, Any]]:
                 "ow扫码 把二维码发到聊天，扫完自动写入 role_id 与 token。\n"
                 "5. role_id 与 token 是个人凭据，只在本人查自己的账号状态时出现，"
                 "不要转述给他人，也不要写进回复。\n"
-                "6. ow登录（网页一次性链接）是兜底手段，需要用户自己点开操作；"
-                "AI 不代发、不代取凭据。"
+                "6. 登录有两条路：ow扫码 可以由 AI 发起二维码，但必须本人用大神 App 扫码并在手机上确认，"
+                "token 不经过聊天；ow登录 的网页一次性链接与聊天里贴 token 仍只认用户自己发指令，"
+                "AI 不代取、不代填。"
             ),
             "tags": ["守望先锋", "ow", "绑定", "扫码", "登录", "账号"],
             "entity": "守望先锋",
@@ -87,6 +90,11 @@ def register_ai_meta() -> None:
     except ImportError:
         logger.debug("[OverwatchStats][AI] 当前 GsCore 没有 ai_core，跳过知识库注册")
         return
+    try:
+        # import 即注册账号工具；失败只影响这两个工具，不拖累知识与指令桥接。
+        from . import ai_tools  # noqa: F401
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(f"[OverwatchStats][AI] 账号工具注册失败: {exc}")
     try:
         for item in knowledge_points():
             ai_entity(KnowledgePoint(**item))

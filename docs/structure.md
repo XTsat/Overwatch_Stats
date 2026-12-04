@@ -44,6 +44,7 @@ OverwatchStats/            # 目录名 = 插件名 = Plugins(name=...)（改一�
 | `owstats/pool.py` | 把数据库凭据物化成后端账号池（何时重启后端） | 登录链路 |
 | `owstats/ai_limit.py` | 锐评每日限次（数据目录 JSON 计数） | 通用限流 |
 | `owstats/ai.py` | AI 知识与别名注册（指令清单、账号链路、限制说明）；工具的 `to_ai` 写在指令上，不在这里 | 第二套业务逻辑 |
+| `owstats/ai_tools.py` | 账号与绑定类 AI 工具（列表只读，切换 / 绑定需二次确认）；import 即注册 | 知识/别名、指令实现 |
 | `owstats/violation.py` | 违规封禁保险（手动标记后禁用该指令 12 小时） | 自动风控 |
 | `owstats/runtime.py` | 运行期单例（部署管理器）与配置快照 | 具体部署动作 |
 | `owstats/schema.py` | 建表 + 补列（安装 / 热重载即生效） | 业务查询 |
@@ -71,6 +72,7 @@ commands/  web/  help/  admin_models.py
 ```
 
 - 箭头**单向**：上层可以 import 下层，下层不 import 上层。`config` / `const` 不认识任何人。
+- `ai.py` / `ai_tools.py` 属于入口适配层（与 `commands/` 同级）：`ai_tools.py` 可以 import `commands.account` 里指令与 AI 共用的函数（`format_accounts` / `switch_account`），但指令模块不 import 它们。
 - **模块级**不反向 import：需要「下层回调上层」时用参数传函数，或放进 `runtime.py` 的单例。函数内延迟 import 是允许的妥协（`context.py` / `reply.py` 取群配置就是这么做的，因为 `commands/group_config.py` 自己也依赖 `reply`）——但它会藏起真实依赖，改群配置时把偏好存取抽到独立模块即可消除。
 - `commands/__init__.py` 与 `web/__init__.py` 是 import 即注册的汇总点：新增指令模块 / 网页模块必须加进去，否则代码在仓库里但从不注册（现象是「指令没反应」，且没有任何报错）。
 
