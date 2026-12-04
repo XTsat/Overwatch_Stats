@@ -68,6 +68,16 @@ async def send_image(bot: Bot, ev: Event, data: bytes, at_sender: bool = False) 
     return True
 
 
+async def send_file(bot: Bot, ev: Event, data: bytes, name: str) -> bool:
+    """发送一个文件，返回是否成功（部分适配器不支持文件消息）。"""
+    try:
+        await bot.send(MessageSegment.file(data, name))
+    except Exception as exc:  # noqa: BLE001 - 文件能力因适配器而异
+        logger.error(f"[OverwatchStats] 文件发送失败({name}): {exc}")
+        return False
+    return True
+
+
 def _compress(data: bytes) -> bytes | None:
     """把超大图片压成 JPEG；Pillow 不可用时返回 None（由调用方提示）。"""
     try:

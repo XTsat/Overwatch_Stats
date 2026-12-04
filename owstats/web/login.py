@@ -90,7 +90,7 @@ def _session_or_none(token: str) -> LoginSession | None:
 # 2. 就算同协议，跨域预检也过不了（GsCore 默认不放行任意 Origin）。
 # 所以脚本只负责「把结果算出来」，回填交给插件自己的页面（同源 POST，无跨域）。
 # 用 %%AUTH%% 这类占位而不是 str.format 的 {}，因为脚本体里大量花括号。
-_CONSOLE_SCRIPT = """(async () => {
+CONSOLE_SCRIPT = """(async () => {
   const log = (...a) => console.log("[OW]", ...a);
   const say = (t) => {
     // 控制台里醒目一点；不依赖页面上有没有特定元素
@@ -247,7 +247,7 @@ _CONSOLE_SCRIPT = """(async () => {
     copied = true;
   } catch (e) { log("剪贴板不可用，用下面的文本", e); }
 
-  say(copied ? "✅ 结果已复制到剪贴板，回到插件页面粘贴即可" : "✅ 结果如下，复制整段带回插件页面");
+  say(copied ? "✅ 结果已复制到剪贴板：登录页能打开就粘回页面，打不开就把整段私聊发给机器人" : "✅ 结果如下，复制整段粘回登录页，或私聊发给机器人");
   console.log("%c" + payload, "user-select:all;background:#222;color:#0f0;padding:6px;");
   console.log("提示：若控制台太长，展开后右键「Copy string contents」也可复制。");
 })();"""
@@ -639,7 +639,7 @@ async def ow_login_page(auth_token: str) -> HTMLResponse:
             "<h3>链接已失效</h3><p>请在群里重新发送「ow登录」获取新链接。</p>",
             status_code=410,
         )
-    script = _CONSOLE_SCRIPT
+    script = CONSOLE_SCRIPT
     html = (
         _LOGIN_HTML.replace("__AUTH__", json.dumps(auth_token))
         .replace("__SCRIPT__", script.replace("&", "&amp;").replace("<", "&lt;"))
