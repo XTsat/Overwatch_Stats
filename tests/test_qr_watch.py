@@ -176,7 +176,6 @@ def test_scanned_state_pushes_intermediate_hint(_clean, monkeypatch) -> None:
     asyncio.run(_drive())
     joined = "\n".join(_clean)
     assert "已扫码" in joined, f"应提示已扫码，实际: {_clean}"
-    assert "换取 token" in joined
     assert "登录成功" in joined
 
 
@@ -202,4 +201,3 @@ def test_hints_not_missed_when_states_skip(_clean, monkeypatch) -> None:
     asyncio.run(_drive())
     joined = "\n".join(_clean)
     assert "已扫码" in joined, f"跳过 scanned 时仍应提示已扫码，实际: {_clean}"
-    assert "换取 token" in joined

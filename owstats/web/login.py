@@ -300,7 +300,6 @@ _LOGIN_HTML = """<!doctype html>
       <strong>方式一 · 扫码登录（推荐）</strong>
       <div class="sub" style="margin:6px 0 10px">
         用<b>大神 App</b> 扫下面的码，在手机上点「确认登录」即可。
-        插件会自动识别 role_id 并换 token，记到你自己名下，不用填任何东西。
       </div>
       <div class="row">
         <button id="qr-go">获取二维码</button>
@@ -459,7 +458,7 @@ async function pollQr() {
     const j = await r.json();
     if (!j.ok) { stopQrPoll(); qrOut('❌ ' + (j.message || '状态查询失败'), 'err'); return; }
     if (j.status === 'scanned') {
-      qrOut('📱 已扫码，请在手机上点「确认登录」');
+      qrOut('已扫码，请在手机上点「确认登录」');
       return;
     }
     if (j.status === 'done') {

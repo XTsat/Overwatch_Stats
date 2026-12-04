@@ -102,12 +102,7 @@ async def _watch(bot: Bot, ev: Event, session: qr_login.QrSession) -> None:
             rank = {"waiting": 0, "scanned": 1, "processing": 2}.get(status, -1)
             if rank > last_rank:
                 if rank >= 1 and last_rank < 1:
-                    await _push(
-                        "📱 已扫码，请在手机上点「确认登录」\n确认后我会自动换 token 并记到你的账号下。",
-                        ev=ev,
-                    )
-                if rank >= 2 and last_rank < 2:
-                    await _push("🔄 已确认，正在识别账号并换取 token…", ev=ev)
+                    await _push("已扫码，请在手机上点「确认登录」", ev=ev)
                 last_rank = rank
             if session.expired and not session.finished:
                 session.status = "expired"
@@ -210,8 +205,7 @@ async def ow_qr_login(bot: Bot, ev: Event):
     await send_text(
         bot,
         ev,
-        "📱 用**大神 App** 扫码登录\n"
-        "扫完不用再发指令：插件会自动识别 role_id、换 token 并记到**你自己的**账号下。",
+        "用网易大神 App 扫码登录",
     )
     task = asyncio.create_task(_watch(bot, ev, session))
     _watchers[key] = task
