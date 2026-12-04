@@ -21,6 +21,7 @@ from ..context import (
     maintenance_message,
     mode_filter_message,
     render,
+    resolve_pair_targets,
     resolve_target,
     send_progress,
     user_is_privileged,
@@ -327,12 +328,14 @@ async def ow_sameplay(bot: Bot, ev: Event):
         await send_text(bot, ev, blocked)
         return
     positional, _fields = extract_keywords(tokenize(ev.text))
-    players = [normalize_bnet(t) for t in positional if is_bnet(t)]
-    if len(players) == 1:
-        own, _err = await resolve_target(ev, "")
-        players = [own, players[0]] if own else players
-    if len(players) < 2:
-        await send_text(bot, ev, "❌ 需要两个战网 ID，例如：ow同玩 玩家A#1234 玩家B#5678")
+    explicit = [normalize_bnet(t) for t in positional if is_bnet(t)]
+    players, error = await resolve_pair_targets(
+        ev,
+        explicit,
+        usage="ow同玩 玩家A#1234 玩家B#5678，或 ow同玩 @甲 @乙",
+    )
+    if error:
+        await send_text(bot, ev, error)
         return
     await render(
         bot,

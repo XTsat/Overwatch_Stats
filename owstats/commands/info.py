@@ -9,7 +9,7 @@ from gsuid_core.models import Event
 from gsuid_core.sv import SV
 
 from ..args import extract_keywords, is_bnet, normalize_bnet, parse_int, parse_role, tokenize
-from ..context import maintenance_message, render
+from ..context import maintenance_message, render, resolve_pair_targets
 from ..reply import send_text
 
 sv_ow_info = SV("ow资讯榜单", priority=5)
@@ -88,9 +88,14 @@ async def ow_hero_leaderboard(bot: Bot, ev: Event):
 @sv_ow_info.on_command("对比", block=True)
 async def ow_hero_compare(bot: Bot, ev: Event):
     positional, fields = extract_keywords(tokenize(ev.text))
-    players = [normalize_bnet(t) for t in positional if is_bnet(t)]
-    if len(players) < 2:
-        await send_text(bot, ev, "❌ 需要两个战网 ID，例如：ow对比 玩家A#1234 玩家B#5678 [英雄]")
+    explicit = [normalize_bnet(t) for t in positional if is_bnet(t)]
+    players, error = await resolve_pair_targets(
+        ev,
+        explicit,
+        usage="ow对比 玩家A#1234 玩家B#5678 [英雄]，或 ow对比 @甲 @乙 [英雄]",
+    )
+    if error:
+        await send_text(bot, ev, error)
         return
     payload: dict[str, Any] = {
         "player1": players[0],

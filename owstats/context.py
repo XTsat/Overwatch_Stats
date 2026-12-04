@@ -40,6 +40,22 @@ def _normalize_bnet_id(text: str) -> str:
     return (text or "").strip().replace("＃", "#")
 
 
+def _at_uids(ev: Event) -> list[str]:
+    """消息里被 @ 的人：按出现顺序去重。
+
+    ``ev.at`` 只是**最后一个**被 @ 的人（宿主逐个覆盖），一次 @ 多人时必须读
+    ``ev.at_list``；适配器只给 ``ev.at`` 时退回单值。
+    """
+    raw = [str(item) for item in (getattr(ev, "at_list", None) or []) if str(item)]
+    if not raw and getattr(ev, "at", None):
+        raw = [str(ev.at)]
+    unique: list[str] = []
+    for uid in raw:
+        if uid not in unique:
+            unique.append(uid)
+    return unique
+
+
 async def resolve_target(
     ev: Event,
     arg: str,
@@ -48,7 +64,7 @@ async def resolve_target(
 ) -> tuple[str | None, str | None]:
     """解析「这次要查谁」。
 
-    优先级：显式参数 > @某人 > 自己的绑定。
+    优先级：显式参数 > @某人（只认一个） > 自己的绑定。
     返回 ``(战网ID, 错误文案)``，两个不会同时有值。
     """
     text = _normalize_bnet_id(arg)
@@ -60,8 +76,12 @@ async def resolve_target(
     if text.isdigit() and allow_at:
         # 纯数字视为「查第 N 个」这类玩法由各命令自己处理，这里不接管
         return None, None
-    if allow_at and ev.at:
-        target = await acc_db.get_current_bnet(str(ev.at), ev.bot_id)
+    at_uids = _at_uids(ev)
+    if allow_at and len(at_uids) > 1:
+        # 单目标指令一次 @ 多人时，取谁都是猜；明确让用户换「同玩 / 对比」或只 @ 一个
+        return None, "❌ 一次只能 @ 一个人；要对比两个人请用「ow同玩」或「ow对比」"
+    if allow_at and at_uids:
+        target = await acc_db.get_current_bnet(at_uids[0], ev.bot_id)
         if target:
             return target, None
         return None, "❌ 你 @ 的这位还没有绑定战网 ID，让他先发送「ow 绑定 昵称#数字」"
@@ -69,6 +89,74 @@ async def resolve_target(
     if own:
         return own, None
     return None, "❌ 你还没有绑定战网 ID，请先发送「ow 绑定 昵称#12345」"
+
+
+async def resolve_at_targets(ev: Event) -> tuple[list[str], str | None]:
+    """把消息里 @ 的人按顺序解析成他们**当前账号**的战网 ID。
+
+    只用于需要两个人的指令；单目标查询仍走 :func:`resolve_target`。
+    返回 ``(战网ID列表, 错误文案)``，同一人重复 @ 只算一次。
+    """
+    uids = _at_uids(ev)
+    targets: list[str] = []
+    for index, uid in enumerate(uids, 1):
+        bnet = await acc_db.get_current_bnet(uid, ev.bot_id)
+        if not bnet:
+            who = "你 @ 的人" if len(uids) == 1 else f"你 @ 的第 {index} 个人"
+            return [], f"❌ {who}还没有绑定战网 ID，让他先发「ow绑定 昵称#12345」"
+        if bnet not in targets:
+            targets.append(bnet)
+    return targets, None
+
+
+async def resolve_pair_targets(
+    ev: Event,
+    explicit: list[str],
+    *,
+    usage: str,
+) -> tuple[list[str], str | None]:
+    """解析需要**两个**人的指令（``ow同玩`` / ``ow对比``）。
+
+    目标按顺序拼接：显式战网 ID → 被 @ 的人；只有一个人时补上自己的当前账号
+    （与 ``ow同玩 玩家#1234`` 的老行为一致）。返回 ``(两个战网ID, 错误文案)``。
+    """
+    explicit = [bnet for bnet in explicit if bnet]
+    unique: list[str] = []
+    for bnet in explicit:
+        if bnet not in unique:
+            unique.append(bnet)
+
+    at_uids = _at_uids(ev)
+    if len(unique) >= 2:
+        if at_uids:
+            return [], "❌ 已经写了两个战网 ID，就不要再 @ 人了，二选一"
+        if len(unique) > 2:
+            return [], "❌ 最多只能比两个人：发两个战网 ID，或 @ 两个人"
+        return unique, None
+
+    at_targets, error = await resolve_at_targets(ev)
+    if error:
+        return [], error
+    merged: list[str] = list(unique)
+    for bnet in at_targets:
+        if bnet not in merged:
+            merged.append(bnet)
+
+    if len(merged) > 2:
+        return [], "❌ 最多只能比两个人：发两个战网 ID，或 @ 两个人"
+    if len(merged) == 2:
+        return merged, None
+    if len(merged) == 1:
+        if len(unique) + len(at_uids) >= 2:
+            # 给了两个来源却只解析出一个账号（典型：两个 @ 挂的是同一个战网）
+            return [], "❌ 给的两个目标其实是同一个战网账号，换一个人再比"
+        own = await acc_db.get_current_bnet(ev.user_id, ev.bot_id)
+        if not own:
+            return [], f"❌ 还需要另一个人的战网 ID（{usage}），或者先绑定你自己的战网 ID"
+        if own == merged[0]:
+            return [], "❌ 两个目标不能是同一个人"
+        return [own, merged[0]], None
+    return [], f"❌ 需要两个人的战网 ID，例如：{usage}"
 
 
 def user_is_privileged(ev: Event) -> bool:

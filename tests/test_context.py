@@ -12,6 +12,8 @@ from owstats.context import (
     is_valid_bnet_id,
     maintenance_message,
     mode_filter_message,
+    resolve_at_targets,
+    resolve_pair_targets,
     resolve_target,
     send_progress,
     user_is_privileged,
@@ -19,10 +21,12 @@ from owstats.context import (
 
 
 class _Event:
-    def __init__(self, user_id="1001", group_id="2002", at=None, bot_id="onebot", pm=6):
+    def __init__(self, user_id="1001", group_id="2002", at=None, bot_id="onebot", pm=6, at_list=None, text=""):
         self.user_id = user_id
         self.group_id = group_id
         self.at = at
+        self.at_list = list(at_list or [])
+        self.text = text
         self.bot_id = bot_id
         self.user_pm = pm
 
@@ -63,6 +67,155 @@ def test_resolve_no_binding_hint() -> None:
     target, error = asyncio.run(resolve_target(_Event(), ""))
     assert target is None
     assert error and "绑定" in error
+
+
+# ── 一次 @ 两个人：同玩 / 对比 ─────────────────────────────────────
+# ev.at 只是最后一个被 @ 的人，双目标必须读 ev.at_list，否则「@甲 @乙」只会拿到乙。
+
+@pytest.fixture
+def bound(monkeypatch):
+    """装一张「谁绑了什么」的表，替换掉 autouse 的「一律没绑定」。"""
+    table: dict[str, str] = {}
+
+    async def _get(user_id, _bot_id):
+        return table.get(str(user_id))
+
+    monkeypatch.setattr(acc_db, "get_current_bnet", _get)
+    return table
+
+
+def test_pair_from_two_ats(bound) -> None:
+    bound.update({"5555": "甲#1234", "6666": "乙#5678"})
+    ev = _Event(at="6666", at_list=["5555", "6666"])
+    players, error = asyncio.run(resolve_pair_targets(ev, [], usage="u"))
+    assert error is None
+    assert players == ["甲#1234", "乙#5678"], "顺序要跟 @ 的先后一致"
+
+
+def test_pair_explicit_id_first_then_at(bound) -> None:
+    bound.update({"5555": "甲#1234"})
+    ev = _Event(at="5555", at_list=["5555"])
+    players, error = asyncio.run(resolve_pair_targets(ev, ["丙#0001"], usage="u"))
+    assert error is None
+    assert players == ["丙#0001", "甲#1234"]
+
+
+def test_pair_single_at_pairs_with_self(bound) -> None:
+    """只 @ 一个人时补上自己，与「ow同玩 玩家#1234」的老行为一致。"""
+    bound.update({"5555": "甲#1234", "1001": "我#0001"})
+    ev = _Event(at="5555", at_list=["5555"])
+    players, error = asyncio.run(resolve_pair_targets(ev, [], usage="u"))
+    assert error is None
+    assert players == ["我#0001", "甲#1234"]
+
+
+def test_pair_reports_which_at_is_unbound(bound) -> None:
+    bound.update({"5555": "甲#1234"})
+    ev = _Event(at="7777", at_list=["5555", "7777"])
+    players, error = asyncio.run(resolve_pair_targets(ev, [], usage="u"))
+    assert players == []
+    assert error and "第 2 个" in error and "绑定" in error
+
+
+def test_pair_rejects_more_than_two_ats(bound) -> None:
+    bound.update({"5555": "甲#1234", "6666": "乙#5678", "7777": "丙#0003"})
+    ev = _Event(at="7777", at_list=["5555", "6666", "7777"])
+    players, error = asyncio.run(resolve_pair_targets(ev, [], usage="u"))
+    assert players == []
+    assert error and "最多" in error
+
+
+def test_pair_rejects_explicit_ids_plus_ats(bound) -> None:
+    bound.update({"5555": "甲#1234"})
+    ev = _Event(at="5555", at_list=["5555"])
+    players, error = asyncio.run(resolve_pair_targets(ev, ["A#123", "B#456"], usage="u"))
+    assert players == []
+    assert error and "二选一" in error
+
+
+def test_pair_rejects_same_person(bound) -> None:
+    bound.update({"5555": "我#0001", "1001": "我#0001"})
+    ev = _Event(at="5555", at_list=["5555"])
+    players, error = asyncio.run(resolve_pair_targets(ev, [], usage="u"))
+    assert players == []
+    assert error and "同一个人" in error
+
+
+def test_pair_rejects_two_ats_on_same_account(bound) -> None:
+    """两个 @ 挂同一个战网时不能悄悄退化成「自己 + 他」。"""
+    bound.update({"5555": "甲#1234", "6666": "甲#1234"})
+    ev = _Event(at="6666", at_list=["5555", "6666"])
+    players, error = asyncio.run(resolve_pair_targets(ev, [], usage="u"))
+    assert players == []
+    assert error and "同一个战网账号" in error
+
+
+def test_pair_needs_two_when_nobody_at(bound) -> None:
+    bound.update({"1001": "我#0001"})
+    players, error = asyncio.run(resolve_pair_targets(_Event(), [], usage="ow同玩 A#1 B#2"))
+    assert players == []
+    assert error and "ow同玩 A#1 B#2" in error
+
+
+def test_single_target_rejects_multiple_ats(bound) -> None:
+    bound.update({"5555": "甲#1234", "6666": "乙#5678"})
+    ev = _Event(at="6666", at_list=["5555", "6666"])
+    target, error = asyncio.run(resolve_target(ev, ""))
+    assert target is None
+    assert error and "只能 @ 一个人" in error
+
+
+def test_duplicate_ats_count_once(bound) -> None:
+    bound.update({"5555": "甲#1234"})
+    ev = _Event(at="5555", at_list=["5555", "5555"])
+    target, error = asyncio.run(resolve_target(ev, ""))
+    assert (target, error) == ("甲#1234", None)
+
+
+def test_at_targets_accepts_bare_at_without_at_list(bound) -> None:
+    """有的适配器只给 ev.at：不能因为 at_list 空就解析不出人。"""
+    bound.update({"5555": "甲#1234"})
+    targets, error = asyncio.run(resolve_at_targets(_Event(at="5555")))
+    assert (targets, error) == (["甲#1234"], None)
+
+
+def test_sameplay_payload_uses_two_at_players(bound, monkeypatch) -> None:
+    from owstats.commands import players as cmd
+
+    bound.update({"5555": "甲#1234", "6666": "乙#5678"})
+    calls: dict[str, object] = {}
+
+    async def _render(_bot, _ev, endpoint, payload, **_kwargs):
+        calls["endpoint"] = endpoint
+        calls["payload"] = payload
+        return True
+
+    monkeypatch.setattr(cmd, "render", _render)
+    ev = _Event(at="6666", at_list=["5555", "6666"])
+    asyncio.run(cmd.ow_sameplay(_Bot(), ev))
+    assert calls["endpoint"] == "/dashen-sameplay/image"
+    assert calls["payload"] == {"player1_bnet_id": "甲#1234", "player2_bnet_id": "乙#5678"}
+
+
+def test_compare_accepts_two_ats_with_hero(bound, monkeypatch) -> None:
+    from owstats.commands import info as cmd
+
+    bound.update({"5555": "甲#1234", "6666": "乙#5678"})
+    calls: dict[str, object] = {}
+
+    async def _render(_bot, _ev, endpoint, payload, **_kwargs):
+        calls["endpoint"] = endpoint
+        calls["payload"] = payload
+        return True
+
+    monkeypatch.setattr(cmd, "render", _render)
+    ev = _Event(at="6666", at_list=["5555", "6666"], text="猎空")
+    asyncio.run(cmd.ow_hero_compare(_Bot(), ev))
+    payload = calls["payload"]
+    assert calls["endpoint"] == "/dashen-hero-compare/image"
+    assert payload["player1"] == "甲#1234"
+    assert payload["player2"] == "乙#5678"
+    assert payload["hero"] == "猎空"
 
 
 def test_maintenance_blocks_normal_user(monkeypatch) -> None:
