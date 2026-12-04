@@ -72,6 +72,7 @@ async def ow_today(bot: Bot, ev: Event):
 - 请求与出图走 `context.render(...)`（含进度提示、超时、错误文案、群级开关）；**命令里禁止直接 `httpx`**。
 - 纯文本回复走 `reply.send_text`，图片走 `reply.send_image`，不要直接 `bot.send`（会绕过 @ 开关与体积保护）。
 - 慢指令（出图、部署、扫码）先回一条进度提示，进度风格由配置 `progress_style` 与群级开关 `progress` 控制，不要在命令里自造。
+  默认 `progress_style=none`（不发中间消息）：GsCore 只能发文字，AstrBot 版那种「贴表情」在 GsCore 没有对应下行段类型，见 [`config.md`](config.md)。
 
 ## 5. 帮助要三处同步
 
@@ -87,6 +88,7 @@ async def ow_today(bot: Bot, ev: Event):
 
 - 群偏好落 `data/OverwatchStats/group_config.json`（按群号），不落数据库：数据量小、读写频繁、管理员可以直接看。
 - 可配置项只有 `FEATURES` 里的两三个（进度提示、回复 @）；新增项：加 `FEATURES` 条目 + README 说明 + 使用处默认值一致。
+  「进度提示」是全局 `progress_style` 与本群开关的**与**关系：全局为 `none` 时本群开也不发，条目名里已注明这个前提。
 - 判定入口只有 `get_group_option(group_id, key)`，读不到就回落到全局配置默认值；修改要求 `user_pm <= 1`。
 - 写文件走「先写 `.tmp` 再 `replace`」的原子写。
 

@@ -78,8 +78,10 @@ CONFIG_DEFAULT = {
     "reply_at_sender": GsBoolConfig("回复时 @ 提问的人", "群里回复时带上 @，方便对齐是谁在查", False),
     "progress_style": GsStrConfig(
         "处理中的提示风格",
-        "处理较慢的查询先回一条进度提示；none 表示不回复中间步骤",
-        "emoji",
+        "处理较慢的查询先回一条进度提示。GsCore 只能发文字，"
+        "做不到 AstrBot 版那种在消息上贴表情；none（默认）= 不回复中间步骤，"
+        "text = 发一条「正在查询…」，emoji = 文字前带 ⏳ 图标",
+        "none",
         options=["emoji", "text", "none"],
     ),
     "save_image_locally": GsBoolConfig(

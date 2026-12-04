@@ -42,6 +42,7 @@ GsCore 还提供 `GsButtonConfig`（按钮回调）、`GsDivider`（分割线）
 - **不放按钮**：一键安装、检查状态这类动作交给指令（`ow后端部署` / `ow后端状态`），配置页只承载「设置」。
 - **敏感项必须 `secret=True`**：token、密码、api_key。掩码只影响展示，落盘仍是明文 JSON——所以日志里也不能打印。
 - 下拉项用 `options=[...]`（如 `progress_style` 的 `emoji/text/none`），不要留自由文本让用户猜。
+- **GsCore 没有「贴表情」**：下行消息段只有 text/image/at/node/record/video/file 这些，AstrBot 版用 `set_msg_emoji_like` 在消息上贴表情，GsCore 侧没有对应接口（核心也不提供任意 API 透传）。所以 `progress_style` 只能是文字形态，默认 `none`，别在说明里承诺表情反馈。
 
 ## 4. 能复用 GsCore 的就不重复声明
 

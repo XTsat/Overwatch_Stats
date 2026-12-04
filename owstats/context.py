@@ -90,12 +90,17 @@ def maintenance_message(ev: Event) -> str | None:
 
 
 async def send_progress(bot: Bot, ev: Event, text: str) -> None:
-    """处理中的进度提示；配置成 none 时不发。"""
+    """处理中的进度提示；配置成 none 时不发。
+
+    GsCore 的下行消息没有「贴表情」这种段类型（AstrBot 版走的是
+    ``set_msg_emoji_like`` 协议端接口），所以这里只有文字形态，
+    默认 ``none`` 不打扰群聊。
+    """
     from .commands.group_config import get_group_option
 
     if not get_group_option(str(ev.group_id or ""), "progress"):
         return
-    style = str(cfg.get_config("progress_style") or "emoji")
+    style = str(cfg.get_config("progress_style") or "none")
     if style == "none":
         return
     icon = _PROGRESS_ICONS.get(style, "⏳")

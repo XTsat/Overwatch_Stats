@@ -8,7 +8,13 @@ import pytest
 
 from owstats import accounts as acc_db
 from owstats import config as cfg
-from owstats.context import is_valid_bnet_id, maintenance_message, resolve_target, user_is_privileged
+from owstats.context import (
+    is_valid_bnet_id,
+    maintenance_message,
+    resolve_target,
+    send_progress,
+    user_is_privileged,
+)
 
 
 class _Event:
@@ -78,3 +84,73 @@ def test_whitelisted_user_is_privileged(monkeypatch) -> None:
 
     monkeypatch.setattr(cfg, "get_config", _get)
     assert user_is_privileged(_Event())
+
+class _Bot:
+    """记录 bot.send 的桩：只关心「发了什么」，不关心发送链路。"""
+
+    def __init__(self) -> None:
+        self.sent: list[object] = []
+
+    async def send(self, message, **kwargs):
+        self.sent.append(message)
+
+
+def test_progress_default_style_is_none() -> None:
+    """默认不提示：GsCore 发不了贴表情，所以默认不发中间消息。
+
+    测试环境把 ``GsStrConfig`` 桩成万能对象，读不到 ``.data``，所以直接解析
+    ``config.py`` 的源码拿默认值——这条断言防的是「默认值被改回 emoji」。
+    """
+    import ast
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parent.parent / "owstats" / "config.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    default = None
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Dict):
+            for key, value in zip(node.keys, node.values):
+                if isinstance(key, ast.Constant) and key.value == "progress_style":
+                    default = value.args[2].value
+    assert default == "none"
+
+
+def test_send_progress_missing_config_sends_nothing(monkeypatch) -> None:
+    """配置项缺失/为空时按 none 处理，不因为读不到配置就刷屏。"""
+    from owstats.commands import group_config
+
+    monkeypatch.setattr(cfg, "get_config", lambda key: None)
+    monkeypatch.setattr(group_config, "get_group_option", lambda _gid, _key: True)
+    bot = _Bot()
+    asyncio.run(send_progress(bot, _Event(), "正在出图"))
+    assert bot.sent == []
+
+
+def test_send_progress_none_sends_nothing(monkeypatch) -> None:
+    from owstats.commands import group_config
+
+    monkeypatch.setattr(cfg, "get_config", lambda key: "none")
+    monkeypatch.setattr(group_config, "get_group_option", lambda _gid, _key: True)
+    bot = _Bot()
+    asyncio.run(send_progress(bot, _Event(), "正在出图"))
+    assert bot.sent == []
+
+
+def test_send_progress_text_sends_plain_text(monkeypatch) -> None:
+    from owstats.commands import group_config
+
+    monkeypatch.setattr(cfg, "get_config", lambda key: "text")
+    monkeypatch.setattr(group_config, "get_group_option", lambda _gid, _key: True)
+    bot = _Bot()
+    asyncio.run(send_progress(bot, _Event(), "正在出图"))
+    assert bot.sent == ["正在出图"]
+
+
+def test_send_progress_respects_group_switch(monkeypatch) -> None:
+    from owstats.commands import group_config
+
+    monkeypatch.setattr(cfg, "get_config", lambda key: "emoji")
+    monkeypatch.setattr(group_config, "get_group_option", lambda _gid, _key: False)
+    bot = _Bot()
+    asyncio.run(send_progress(bot, _Event(), "正在出图"))
+    assert bot.sent == []

@@ -22,8 +22,10 @@ sv_ow_group = SV("ow群配置", priority=5)
 GROUP_CONFIG_FILE: Path = DATA_DIR / "group_config.json"
 
 # 可配置项：key → (中文名, 默认值)
+# 进度提示是「全局风格 + 本群开关」两道闸：全局 `progress_style` 为 none 时，
+# 这里开不开都不会发，所以名字里点明前提，避免管理员以为开了没生效。
 FEATURES: dict[str, tuple[str, bool]] = {
-    "progress": ("处理中的进度提示", True),
+    "progress": ("处理中的进度提示（全局风格为 none 时不生效）", True),
     "at_sender": ("回复时 @ 提问的人", False),
 }
 
