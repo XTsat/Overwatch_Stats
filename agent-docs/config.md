@@ -38,9 +38,9 @@ GsCore 还提供 `GsButtonConfig`（按钮回调）、`GsDivider`（分割线）
 
 ## 3. 页面排版约定（与其它 Gs 插件一致）
 
-- **平铺**，按「填了就生效」的顺序排：登录 → 后端 → 输出 → 查询参数 → 高级 → 订阅 → 维护。标题即分组，**不加 `GsDivider`**。
+- **平铺**，按「填了就生效」的顺序排：登录 → 后端/部署 → 输出 → 查询参数与赛季 → AI 锐评 → 高级（代理、备用地址、日志） → 订阅 → 维护与白名单（顺序即 `CONFIG_DEFAULT` 的书写顺序）。标题即分组，**不加 `GsDivider`**。
 - **不放按钮**：一键安装、检查状态这类动作交给指令（`ow后端 部署` / `ow后端 状态`），配置页只承载「设置」。
-- **敏感项必须 `secret=True`**：token、密码、api_key。掩码只影响展示，落盘仍是明文 JSON——所以日志里也不能打印。
+- **敏感项必须 `secret=True`**：本项目现在的凭据（token / role_id）都在数据库里、不进配置，所以当前**没有** `secret=True` 的项；将来一旦往配置里加 token / 密码 / api_key，必须 `secret=True`，且记住掩码只影响展示、落盘仍是明文 JSON——日志里同样不能打印。
 - 下拉项用 `options=[...]`（如 `progress_style` 的 `emoji/text/none`），不要留自由文本让用户猜。
 - **GsCore 没有「贴表情」**：下行消息段只有 text/image/at/node/record/video/file 这些，AstrBot 版用 `set_msg_emoji_like` 在消息上贴表情，GsCore 侧没有对应接口（核心也不提供任意 API 透传）。所以 `progress_style` 只能是文字形态，默认 `none`，别在说明里承诺表情反馈。
 
@@ -60,7 +60,7 @@ GsCore 还提供 `GsButtonConfig`（按钮回调）、`GsDivider`（分割线）
 2. 代码里的读取点用 `cfg.get_config("key")`，并对非法值给回退（`int(x or 默认)` + 范围钳制，见 `ai_limit._today_key`、`subscribe._push_hour`）；
 3. `README.md` 的配置表加一行（默认值要与代码一致）。
 
-其中 README 只收「必填 + 用户会主动改」的项（尺度见 [`readme.md`](readme.md)），纯内部/自动推断项不进 README，但**配置项自带的说明必须写清**——那是用户在配置页上唯一能看到的解释。
+其中 README 只收「必填 + 用户会主动改」的项（尺度见 [`readme.md`](readme.md)），纯内部/自动推断项不进 README，但**配置项自带的说明必须写清**——那是用户在配置页上唯一能看到的解释。引用配置项时统一写「中文名（`key`）」，中文名取配置项的标题（不是说明），见 [`readme.md`](readme.md) §4。
 
 改名 / 删除配置项同样三处一起改；旧 JSON 里遗留的 key 由 Core 侧忽略，不需要迁移脚本，但**不能复用一个语义已变的 key**（用户手里的旧值会被当成新语义生效）。
 

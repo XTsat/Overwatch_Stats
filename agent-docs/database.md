@@ -70,11 +70,13 @@ GsCore 只在 **Core 启动**时跑一次 `SQLModel.metadata.create_all`；插�
 # owstats/admin_models.py
 from gsuid_core.webconsole.mount_app import GsAdminModel, PageSchema, site
 
+from .accounts import OverwatchAccount
+
 @site.register_admin
-class OverwatchDashenAdmin(GsAdminModel):
+class OverwatchAccountAdmin(GsAdminModel):
     pk_name = "id"
-    page_schema = PageSchema(label="大神账号", icon="fa fa-key")  # type: ignore
-    model = OverwatchDashen
+    page_schema = PageSchema(label="账号", icon="fa fa-id-card")  # type: ignore - 宿主类型未声明 icon
+    model = OverwatchAccount
 ```
 
 - 插件名由 Core 从调用栈路径推出（`plugins/OverwatchStats/...`），不用手写。
@@ -90,12 +92,12 @@ class OverwatchDashenAdmin(GsAdminModel):
   `ow账号 2` 前后指向的就不是同一个账号。当前账号靠 `is_default` 找，不靠位置。
 - **一行 = 一个账号**：`uid` 是战网 ID、`role_id`/`token` 是挂在它上面的大神凭据。
   `ow赛季` 直接读当前账号这一行，不需要 join，也不存在「战网和大神对不上」。
-- 改单行**必须**按主键（`update_data_by_xx({"id": row_id}, **data)`）或 `delete_row(**data)`；
+- 改单行**必须**按主键（`accounts._update_row()` 就是唯一入口：`update_data_by_xx({"user_id": …, "bot_id": …, "id": row_id}, **data)`）或 `delete_row(**data)`；
   ⚠️ `update_data(user_id, bot_id, **data)` 会更新该用户的**全部行**，多行表里用它等于数据事故。
 - 跨 ORM 边界时转成 `@dataclass(frozen=True)` 快照（见 `accounts.Account`），不要把 row 对象传到别的层。
 - 旧的两张表（`overwatchbind` / `overwatchdashen`）在插件启动时由 `migrate.merge_legacy_accounts()`
   合并进账号表（幂等；新表非空就跳过），之后代码不再读写它们。
-- 数据库异常要兜住：读失败记 `warning` 并当「没有数据」处理还是当「查询失败」处理，取决于是不是会导致误判（例：`_check_uid_belongs` 失败按「不通过」处理，宁可拒绝）。
+- 数据库异常要兜住，**但别一律当「没有数据」**：读列表失败可以退化成空（`accounts._rows` 记 `error` 后返回 `[]`，一次读库抖动不该让整条查询指令崩），而**写凭据失败必须报错**——把失败当成功，用户会以为已经登录成功。判据：这一步失败会不会让用户做出错误决定。
 
 ## 6. 反例
 

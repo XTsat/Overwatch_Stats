@@ -35,7 +35,7 @@ Content-Type: application/json     body = {} 或业务参数
 ## 3. 地址解析与容错
 
 1. 填了配置项「后端地址」→ 用它；留空 → 用插件自托管的那一份（`backend_host` + `backend_port`）。地址不含路径时自动补 `/api/v2`（面板里最常见的手误）。
-2. 「备用后端地址」（每行一个，最多两个）在主地址**连接失败**时按序切换；**业务错误不切换**（换台机器也还是那个业务错误，白等 600s ×N）。
+2. 「备用后端地址」（每行一个，**不设数量上限**，由 `backend.candidate_urls()` 去重保序）在主地址**连接失败**时按序切换；**业务错误不切换**（换台机器也还是那个业务错误，白等 600s ×N）。
 3. 瞬时错误（502/503/504/408/429 或 `error=internal_error|timeout`）重试 1 次、间隔 10s。
 4. 白名单用户可走「单独后端」（`privileged_backend_*`），限流互不影响。
 
@@ -44,7 +44,7 @@ Content-Type: application/json     body = {} 或业务参数
 - 上游 `error` 码到中文文案的映射**只有一处**：`const.FRIENDLY_UPSTREAM_ERRORS`。新增错误码时加映射，不在命令里判断字符串。
 - 轮播类文案里的 `{mode}` 占位由 `MODE_LABELS`（`quick` → 快速、`competitive` → 竞技）填充，翻译在 `backend._friendly()` 统一做。
 - 判「软错误」（`bnet_not_found` / `summary_empty`）不是故障：前者要提示检查 ID，后者是「这段时间没有对局」的正常结论，日志用 `debug` 不刷 `warning`。
-- 兜底码：`network_error`（连不上）、`invalid_image`（返回不是图）、`non_json_error`（返回非 JSON）、`backend_not_ready`（自托管还没起来）。
+- 兜底码：`network_error`（连不上）、`invalid_image`（返回不是图）、`non_json_error`（返回非 JSON）、`retry_exhausted`（重试用尽）、`backend_not_ready`（自托管还没起来）；`internal_error` 由 `backend._friendly()` 补一句「网络波动，请重试」。
 
 ## 5. 自托管部署（`owstats/deploy/`）
 

@@ -19,9 +19,23 @@ OverwatchStats/            # 目录名 = 插件名 = Plugins(name=...)（改一�
 ├── ICON.png               # 网页插件列表 / 全局帮助图标
 ├── pyproject.toml
 ├── AGENTS.md
-├── docs/
+├── agent-docs/
 └── tests/
 ```
+
+根目录只放这些（新增文件先看这张表，业务实现一律进 `owstats/`）：
+
+| 文件 / 目录 | 必选 | 职责 |
+|---|---|---|
+| `__init__.py` | ✅ | 把 `owstats/` 带进来（只做 import，不写逻辑） |
+| `owstats/` | ✅ | 插件实现（注册入口 + 各层模块，见 §2 归属表） |
+| `README.md` | ✅ | 用户文档（写法见 [`readme.md`](readme.md)） |
+| `AGENTS.md` | ✅ | agent 入口（动手前读它，细则按索引进 `agent-docs/`） |
+| `agent-docs/` | ✅ | 细则页（缺页 = 那类规则静默失效，整目录随模板带走） |
+| `ICON.png` | ✅ | 插件图标（网页插件列表 / `core帮助`） |
+| `pyproject.toml` | ✅ | 依赖、ruff 配置、版本同步位 |
+| `tests/` | 可选 | 既有离线用例（**默认不新增**，见 [`code.md`](code.md) §9） |
+| `.runs/` | 本地 | 探测脚本、截图、运行报告（`.gitignore`，不进仓库） |
 
 为什么不用 nested：nested 要求子目录名与**插件目录名逐字一致**，仓库改名、克隆成 `OverwatchStats-dev` 之外的名字都会导致子包找不到；package 布局只看 `__init__.py`，改名不影响加载。
 
@@ -94,7 +108,7 @@ GsCore 的插件是 **import 即注册**：没有 `Star` 那样的实例，没�
 
 | 位置 | 用途 | 生命周期 |
 |---|---|---|
-| 插件目录（本仓库） | 代码、`ICON.png`、`docs/`、`tests/` | 更新/重装会整体覆盖 |
+| 插件目录（本仓库） | 代码、`ICON.png`、`agent-docs/`、`tests/` | 更新/重装会整体覆盖 |
 | `data/OverwatchStats/` | 配置 JSON、后端安装目录、临时图片、群配置、限次计数、部署状态 | 用户数据，永久 |
 | `data/GsData.db` | 账号表（`overwatchaccount`）；旧的 `overwatchbind` / `overwatchdashen` 迁移后不再读写 | 用户数据，永久 |
 
@@ -104,6 +118,6 @@ GsCore 的插件是 **import 即注册**：没有 `Star` 那样的实例，没�
 
 `tests/conftest.py` 把 `gsuid_core` 整包以及 `sqlmodel` / `PIL` 桩掉（`fastapi` 用真实包），让**纯逻辑**（参数解析、错误映射、赛季判断、限次、封禁、配置结构、表模型注册）可以脱离 GsCore 跑。
 
-- 新增纯函数 → 顺手补一条测试（文件按主题分，如 `test_args.py`）。
-- 需要真实 GsCore / 网络 / 浏览器的验证不写成单测，改为容器内冒烟（脚本不进仓库）。
-- 桩只覆盖「import 需要」的最小面：新用到的宿主 API 若在测试路径上，需要在 `conftest.py` 补桩，而不是在业务代码里加 `if TESTING`。
+- **默认不新增用例**（[`code.md`](code.md) §9）：新增纯函数不要求配测试，只有用户明确要求「写测试 / 加单测」时才写；既有用例跑到全绿即可。
+- 需要真实 GsCore / 网络 / 浏览器的验证不写成单测，改为容器内冒烟（脚本放 `.runs/`，不进仓库）。
+- 桩只覆盖「import 需要」的最小面：新用到的宿主 API 若落在既有用例路径上，**补桩**，而不是在业务代码里加 `if TESTING`。

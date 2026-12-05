@@ -34,13 +34,13 @@ SemVer 档位：新增能力 → `minor`；修 bug / 小改进 → `patch`；破
 
 1. 确认本次发布包含哪些提交（`git log --oneline <上个 tag>..HEAD`），据此定档位与新版本号；
 2. 改 `owstats/version.py` → 同步 `pyproject.toml` → 同步 README 里出现版本号的位置；
-3. 跑验证：`ruff check .`、`python -m compileall -q owstats`、`python -m pytest tests -q`（缺 sqlalchemy 时 `--ignore=tests/test_schema.py`）；
+3. 跑验证：`ruff check .`、`python -m compileall -q owstats`、`python -m pytest tests -q`（缺 sqlalchemy 时 `--ignore=tests/test_schema.py`；**只跑存量用例，不新增**）；
 4. 向用户展示：待发布提交列表、改动摘要、新版本号与候选 tag，取得确认；
 5. commit（版本号变更单独一条 `chore(release): 发布 vX.Y.Z`），tag 需**单独**授权后推。
 
 ## 4. 多会话并行开发
 
-同一个仓库可能被多个会话 / 多人同时改。共享文件（`README.md`、`docs/*`、`config.py` 的配置表、`help_command.py` 的帮助文本）是冲突高发区。
+同一个仓库可能被多个会话 / 多人同时改。共享文件（`README.md`、`agent-docs/*`、`config.py` 的配置表、`owstats/help/data.py` 的帮助条目）是冲突高发区。
 
 ### 动手前
 
@@ -62,7 +62,7 @@ SemVer 档位：新增能力 → `minor`；修 bug / 小改进 → `patch`；破
 ### 交接时
 
 - 汇报里写清：改了哪些文件、哪些是共享文件、有没有留下未完成项。
-- 会话记录（`.runs/`）**不进仓库**（已在 `.gitignore`），需要长期保留的结论搬进 `docs/` 或代码注释。
+- 会话记录（`.runs/`）**不进仓库**（已在 `.gitignore`），需要长期保留的结论搬进 `agent-docs/` 或代码注释。
 
 ## 5. 反例
 

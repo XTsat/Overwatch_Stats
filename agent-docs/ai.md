@@ -60,7 +60,7 @@ async def ow_today(bot: Bot, ev: Event):
 - `on_command` 的 `text` 是**必填**参数（只有 `on_fullmatch` 默认空串），所以说明里必须写「留空即可 / 不带参数」。
 - AI 调用时 `bot` 换成 MockBot：`bot.send` 的图片登记进 RM 并返回资源 ID、文本被收集成返回值，**不会真的发到群里**；模型随后调内置 `send_message_by_ai` 把图发出去（旧文档里的 `send_trigger_images` 已不存在）。
 - `ai_return(text)` 只在 AI 调用时有意义：把「结论 / 错误 / 下一步建议」交给模型；真实用户触发时它什么也不做。本插件没有额外调用它——`send_text` 发出的文案本来就进返回值。
-- **`timeout` 默认 60 秒且会真的掐断**：出图指令必须按后端耗时显式放宽（本插件统一 600，本周/赛季 900）。
+- **`timeout` 默认 60 秒且会真的掐断**：出图指令必须按后端耗时显式放宽（本插件出图统一 600；本周/赛季/单局/对比 900；纯文本的 `ow帮助` 120、`ow速查` 60）。
 - 带 `to_ai` 的触发器同时进 MCP 注册表，外部 MCP 客户端也能调。
 - 支持 `covers=[...]`、`aliases=[...]`、`timeout=`、`background=`（后两个只对 AI 调用生效）。
 - 注册发生在**插件加载时**，且要求 Core 已开启 AI；先关后开必须重载插件，否则工具不出现。
@@ -195,7 +195,7 @@ ai_skill(Path(__file__).parent / "skills")   # import 即注册，热重载幂�
 
 ## 9. 本项目落地清单（已实现）
 
-27 条只读触发器与 `ow扫码` 都带 `to_ai`（共 28 条），另有 3 个 `@ai_tools`（账号列表 / 切换 / 绑定）。`tests/test_ai_wiring.py` 锁住触发器清单，`tests/test_ai_tools.py` 锁住账号与绑定工具的「未确认不落库」语义。
+27 条只读触发器与 `ow扫码` 都带 `to_ai`（共 28 条），另有 3 个 `@ai_tools`（账号列表 / 切换 / 绑定）。存量用例里，`tests/test_ai_tools.py` 守的是「未确认不落库」这类安全语义（保留）；`tests/test_ai_wiring.py` 逐条比对触发器清单，属于「锁死内部细节」的已知一例——按 [`code.md`](code.md) §9，改到该模块时放宽成按能力抽样，也不要再新增同类用例。
 
 | 指令 | 方式 |
 |---|---|

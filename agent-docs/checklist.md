@@ -9,12 +9,13 @@
 
 - [ ] 归位：新文件放在 [`structure.md`](structure.md) 归属表指定的目录，`commands/__init__.py` / `web/__init__.py` 已把新模块带进来
 - [ ] 日志：来源只有 `gsuid_core.logger`，以 `[OverwatchStats]` 开头（可带域），无 `import logging` / 第三方日志库；空 `except` 都有同行理由
+- [ ] 日志存量：[`code.md`](code.md) §3 的全仓扫描命令跑过且**无输出**（老文件不豁免）
 - [ ] 异步：没有新增同步阻塞（`subprocess.run`、`time.sleep`、同步 httpx、同步浏览器）
 - [ ] 文案：用户可见错误来自 `const.FRIENDLY_UPSTREAM_ERRORS`；一次性提示中文、动词开头、emoji 前缀一致
 - [ ] 敏感：新增的 token / 密码 / role_id 没有进日志、进聊天、进 URL 查询串；配置项是 `secret=True`
 - [ ] 数据：新落盘只写 `const.DATA_DIR` 或数据库，没写插件自身目录；文本 IO 是 `utf-8`，写文件用原子写
 - [ ] 注释：只写 non-obvious 的原因，无被注释掉的旧代码、无「临时」中间态
-- [ ] 测试：新增纯函数有对应单测；`python -m pytest tests -q` 通过（缺 sqlalchemy 时 `--ignore=tests/test_schema.py`）
+- [ ] 测试：**没有新增测试文件 / 用例**（除非用户要求）；既有 `tests/` 跑到全绿：`python -m pytest tests -q`（缺 sqlalchemy 时 `--ignore=tests/test_schema.py`）
 - [ ] 静态检查：`ruff check .` 无输出、`python -m compileall -q owstats` 通过
 
 ## 提交前（只在 commit 前查一次，不提交就不用过）
@@ -23,6 +24,7 @@
 - [ ] 帮助：`owstats/help/data.py` 的条目与 README 指令表一致，`tests/test_help.py` 通过（若改了指令）
 - [ ] 提交信息：Conventional Commits + 内容标准——type 按「使用者得到什么」选、scope 取词表、subject ≤ 28 汉字且只讲一件事、正文只在 diff 看不出来时写
 - [ ] 提交粒度：一个提交一件事，代码与文档同提交，无半成品
+- [ ] 提交时机：功能完整、验证跑通、README 已同步才提提交（**主动给候选，不等用户问**）；功能未完整时**没有**提提交
 - [ ] 提交前展示：文件清单 + `git diff --stat` + 2–3 个候选标题，已取得本轮明确确认
 - [ ] 推送：未在本轮取得 push 授权就不推，commit 后停手汇报
 - [ ] 版本号：日常提交**没有**动 `owstats/version.py`（除非本次是发版）

@@ -52,7 +52,7 @@ async def login_page(token: str) -> HTMLResponse: ...
 ## 4. 管理页与图标
 
 - 数据表在网页「数据库管理」页的展示需要 `@site.register_admin`，见 [`database.md`](database.md) 第 4 节。
-- 插件列表 / `core帮助` 的图标是仓库根的 `ICON.png`；读取失败要退回 Core 默认图标并记 `warning`（见 `help.py`），不要让图标缺失阻断帮助注册。
+- 插件列表 / `core帮助` 的图标是仓库根的 `ICON.png`；读取失败要退回 Core 默认图标并记 `warning`（见 `owstats/help/__init__.py`），不要让图标缺失阻断帮助注册。
 
 ## 5. 网页侧的红线
 

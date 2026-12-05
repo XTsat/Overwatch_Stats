@@ -12,7 +12,7 @@
 | Python | ≥3.10（`pyproject.toml`）；GsCore 容器实测 3.12 |
 | HTTP | `httpx`（异步 client），唯一硬依赖 |
 | 日志 | `gsuid_core.logger`（宿主提供，**不要**进依赖） |
-| 单测 | `pytest`（`tests/`，离线桩） |
+| 单测 | `pytest`（`tests/`，离线桩）；**只跑存量、不新增**（见 §9） |
 | 静态检查 | `ruff`（`line-length = 120`、`select = E,F,W,I`、忽略 `E501`） |
 
 改动收尾前跑这些（在项目根）：
@@ -25,6 +25,8 @@ python -m pytest tests -q                      # 离线单测
 
 `tests/test_schema.py` 需要真实 `sqlalchemy`（它会 import `owstats/schema.py`）：环境里没有 sqlalchemy 时用
 `python -m pytest tests -q --ignore=tests/test_schema.py` 跑其余用例，并在汇报里说明跳过了哪一支。
+
+这三条是**验证**，不是测试要求：`pytest` 只跑仓库里既有的用例，**不新增用例**（规则见 §9）。
 
 ## 2. 命名与类型
 
@@ -49,6 +51,13 @@ from gsuid_core.logger import logger
 - 异常必须记录**可定位的上下文**（端点、状态码、错误码、用户无关的入参摘要），不记 token / role_id / 密码 / 完整 URL 查询串。
 - 失败路径用 `warning`（可降级）/ `error`（功能不可用）；`info` 只写状态转折（启动、部署阶段、登录成功），不写每请求流水。
 - 禁止 `import logging`、`logging.getLogger()`（含「SDK 缺失时退回标准库」这类降级分支），禁止 `loguru` 等第三方日志库。
+- **存量代码同样受检**：老文件、早先写法没有豁免，改到哪一段就迁哪一段。收尾时在项目根跑下面这条，**必须无输出**——它是上游 `tools/sync-check.sh`「代码」栏的 GsCore 等价物（上游那份按 `from astrbot.api import logger` 写死，本仓库跑不了）：无输出才说明日志规则真的落地，而不是「新写的这段没写错」。
+
+```bash
+grep -rnE '(^|[[:space:]])(import[[:space:]]+logging([[:space:],]|$)|from[[:space:]]+logging[[:space:]]+import|import[[:space:]]+loguru|from[[:space:]]+loguru[[:space:]]+import)|logging\.getLogger[[:space:]]*\(' \
+  --include='*.py' --exclude-dir=.runs --exclude-dir=venv --exclude-dir=.venv \
+  --exclude-dir=__pycache__ --exclude-dir=site-packages .
+```
 
 ## 4. 异步与阻塞
 
@@ -87,7 +96,14 @@ from gsuid_core.logger import logger
 - 模块 docstring 讲清这个模块解决什么问题、边界在哪；函数 docstring 讲契约（入参含义、返回值、异常）。
 - 不留被注释掉的旧代码、不留「临时」「TODO 待清理」的中间态。
 
-## 9. 正反例
+## 9. 测试：默认不写
+
+- **默认不写测试**：不主动新建 `tests/` 文件、不为每次改动补用例、不把测试当提交门槛——只有用户明确要求「写测试 / 加单测」时才写。
+- **禁止为「防止某实现被改回去」写测试**：锁死函数名、日志字符串、私有结构、触发器清单、文案锚点，会让正常重构（改一句文案、重命名一个函数）直接变红。要守住的行为靠**规范 + 收尾自查**（§3 的存量扫描、[`checklist.md`](checklist.md)），不靠断言实现。
+- 既有用例是资产不是门槛：改动后 `python -m pytest tests -q` 跑到全绿；**用例红了两条路**——改代码，或放宽 / 删掉那条用例，不能「为了让用例过」把实现改歪。
+- `tests/conftest.py` 的桩（`gsuid_core` / `sqlmodel` / `PIL`）只服务已有用例：新用到的宿主 API 若落在老用例路径上，**补桩**，不要在业务代码里加 `if TESTING`。
+
+## 10. 正反例
 
 ```python
 # ✅ 阻塞库放到线程里，失败有兜底与日志
