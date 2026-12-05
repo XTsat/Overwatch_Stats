@@ -178,29 +178,29 @@ _module(
 )
 _module("gsuid_core.utils")
 _module("gsuid_core.utils.database")
-class _BindBase:
-    """Bind 基类的桩：能被子类继承，忽略 table= 之类的类关键字。"""
+class _BaseModelStub:
+    """ORM 基类的桩：能被子类继承，忽略 ``table=`` 之类的类关键字。
+
+    ``Bind`` 不再桩——本项目已改成继承 ``BaseModel``（见 ``accounts.py`` 的说明），
+    留着它只会让人以为这张表还带 ``group_id``。
+    """
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__()
 
 
-_module("gsuid_core.utils.database.base_models", Bind=_BindBase, BaseModel=_BindBase)
+_module("gsuid_core.utils.database.base_models", BaseModel=_BaseModelStub)
 _module("gsuid_core.utils.plugins_config")
 _module("gsuid_core.utils.plugins_config.gs_config", StringConfig=_Any)
+# 只桩 config.py 真正 import 的五个配置类；多桩一个，后来者就会以为插件用了它。
 _module(
     "gsuid_core.utils.plugins_config.models",
-    ButtonState=_Any,
     GsBoolConfig=_Any,
-    GsButtonConfig=_Any,
-    GsDivider=_Any,
     GsFloatConfig=_Any,
     GsIntConfig=_Any,
     GsListStrConfig=_Any,
-    GsRepeatGroupConfig=_Any,
     GsStrConfig=_Any,
 )
-_module("gsuid_core.utils.plugins_config.button_action", ButtonReport=_Any, register_config_button=lambda *a, **k: None)
 _module("gsuid_core.config", core_config=_Any())
 class _Gss:
     """GsServer 单例的桩：真实对象有 active_bot 字典，插件后台推送依赖它。"""
@@ -243,7 +243,7 @@ class _FakeRow:
 
 @pytest.fixture()
 def fake_table(monkeypatch):
-    """把表模型换成内存实现，支持 select_rows / insert_data / update_data_by_uid / delete_row。
+    """把表模型换成内存实现，支持 select_rows / insert_data / update_data_by_xx / delete_row / get_all_data。
 
     只用列名做等值过滤，足以覆盖本插件所有读写路径；返回行列表，供断言检查。
     """
@@ -258,17 +258,6 @@ def fake_table(monkeypatch):
 
         async def _insert_data(user_id, bot_id, **data):
             rows.append(_FakeRow(id=len(rows) + 1, user_id=str(user_id), bot_id=str(bot_id), **data))
-            return 0
-
-        async def _update_data_by_uid(uid, bot_id=None, **_ignored):
-            data = _ignored
-            for row in rows:
-                if getattr(row, "uid", None) != uid:
-                    continue
-                if bot_id is not None and getattr(row, "bot_id", None) != bot_id:
-                    continue
-                for key, value in data.items():
-                    setattr(row, key, value)
             return 0
 
         async def _update_data_by_xx(by, **data):
@@ -289,7 +278,6 @@ def fake_table(monkeypatch):
         for name, fn in (
             ("select_rows", _select_rows),
             ("insert_data", _insert_data),
-            ("update_data_by_uid", _update_data_by_uid),
             ("update_data_by_xx", _update_data_by_xx),
             ("delete_row", _delete_row),
             ("get_all_data", _get_all_data),
