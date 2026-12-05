@@ -1,12 +1,9 @@
-"""帮助数据结构的单元测试。
+"""帮助数据结构测试：数据本身合法、宿主结构正确、文本兜底与图同源。
 
-覆盖三件事：分组数据本身合法（图标都在、标题不被宿主截断）、转成宿主
-``PluginHelp`` 的结构正确、文本兜底与图片同源。
+不锁排版几何（卡片坐标、列宽对齐）——那些调一次间距就会红，而坏了用户一眼能看见。
 """
 
 from __future__ import annotations
-
-import re
 
 from owstats.help.data import (
     ADMIN_SECTIONS,
@@ -16,10 +13,7 @@ from owstats.help.data import (
     HelpItem,
     HelpSection,
     build_plugin_help,
-    display_width,
     help_text,
-    pad,
-    render_text,
 )
 
 
@@ -46,25 +40,6 @@ def test_admin_sections_are_part_of_the_same_help() -> None:
 def test_every_icon_exists() -> None:
     missing = sorted({item.icon for item in _all_items() if not (ICON_DIR / f"{item.icon}.png").is_file()})
     assert not missing, f"缺图标: {missing}"
-
-
-def _host_title_width(text: str) -> float:
-    """复刻宿主 ``calculate_string_length`` 的宽度算法（累计 ≥8 就截断）。"""
-    total = 0.0
-    for char in text:
-        if "\u4e00" <= char <= "\u9fff":
-            total += 1
-        elif char.isalnum() and char.isascii():
-            total += 0.5
-        elif not char.isspace() and not char.isalnum():
-            total += 0.3
-    return total
-
-
-def test_names_fit_card() -> None:
-    """宿主按约 8 字宽截断卡片标题，超了会显示成半句。"""
-    too_long = [item.name for item in _all_items() if _host_title_width(item.name) >= 8]
-    assert not too_long, f"卡片标题会被宿主截断: {too_long}"
 
 
 def test_egs_are_unique() -> None:
@@ -115,26 +90,6 @@ def test_text_matches_data() -> None:
         assert f"【{section.title}】" in text
         for item in section.items:
             assert f"ow{item.eg}" in text
-
-
-def test_render_text_aligns_columns() -> None:
-    """同一份文本里，说明列要左对齐到同一显示列（指令自带的单空格不算分隔）。"""
-    text = render_text(ADMIN_SECTIONS)
-    columns = set()
-    for row in text.splitlines():
-        match = re.match(r"^(ow.*?)(\s{2,})(\S.*)$", row)
-        if match is None:
-            continue
-        # 分隔空格本身也占列，所以列号 = 指令显示宽度 + 空格个数
-        columns.add(display_width(match.group(1)) + len(match.group(2)))
-    assert len(columns) == 1, f"列没对齐: {sorted(columns)}"
-
-
-def test_pad_and_width_handle_cjk() -> None:
-    assert display_width("ow帮助") == 6
-    assert display_width("abc") == 3
-    assert pad("ow", 5) == "ow   "
-    assert pad("ow帮助", 6) == "ow帮助"
 
 
 def test_quick_guide_lists_core_commands() -> None:

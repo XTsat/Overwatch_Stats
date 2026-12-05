@@ -56,7 +56,7 @@ def test_ensure_schema_noop_without_tables() -> None:
 
 
 def test_admin_models_registered_for_database_page() -> None:
-    """两张表都要注册成 GsAdminModel，否则网页「数据库管理」里看不到本插件。"""
+    """表要注册成 GsAdminModel，否则网页「数据库管理」里看不到本插件。"""
     from gsuid_core.webconsole.mount_app import site
 
     from owstats import admin_models

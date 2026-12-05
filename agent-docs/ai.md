@@ -195,7 +195,7 @@ ai_skill(Path(__file__).parent / "skills")   # import 即注册，热重载幂�
 
 ## 9. 本项目落地清单（已实现）
 
-27 条只读触发器与 `ow扫码` 都带 `to_ai`（共 28 条），另有 3 个 `@ai_tools`（账号列表 / 切换 / 绑定）。存量用例里，`tests/test_ai_tools.py` 守的是「未确认不落库」这类安全语义（保留）；`tests/test_ai_wiring.py` 逐条比对触发器清单，属于「锁死内部细节」的已知一例——按 [`code.md`](code.md) §9，改到该模块时放宽成按能力抽样，也不要再新增同类用例。
+27 条只读触发器与 `ow扫码` 都带 `to_ai`（共 28 条），另有 3 个 `@ai_tools`（账号列表 / 切换 / 绑定）。存量用例只守两条不能商量的红线：`tests/test_ai_tools.py` 的「未确认不落库」，与 `tests/test_ai_wiring.py` 的「管理 / 登录 / 账号等 SV 绝不整条桥接给 AI」。**不**逐条比对桥接了哪 28 条——那是把实现抄进测试（[`code.md`](code.md) §9）。
 
 | 指令 | 方式 |
 |---|---|

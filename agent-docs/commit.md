@@ -96,7 +96,7 @@ python -m compileall -q owstats
 python -m pytest tests -q
 ```
 
-- `tests/test_schema.py` 需要真实 `sqlalchemy`；环境里没有时用 `python -m pytest tests -q --ignore=tests/test_schema.py`，并在汇报里写明跳过了哪一支。
+- `tests/test_schema.py` 与 `tests/test_accounts.py` 需要真实 `sqlalchemy`；环境里没有时用 `python -m pytest tests -q --ignore=tests/test_schema.py --ignore=tests/test_accounts.py`，并在汇报里写明跳过了哪两支。
 - **测试默认不写**：不主动新建测试文件、不为每次改动补用例、不把测试当提交门槛——只有用户明确要求「写测试 / 加单测」时才写；也禁止为「防止某实现被改回去」写测试锁死内部细节（细则见 [`code.md`](code.md) §9）。既有用例跑到全绿即可。
 - 改了网页路由 / 扫码登录 / 部署流程时，单测覆盖不到：至少说明「容器内实测了什么，或未实测」。
 

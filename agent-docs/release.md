@@ -34,7 +34,7 @@ SemVer 档位：新增能力 → `minor`；修 bug / 小改进 → `patch`；破
 
 1. 确认本次发布包含哪些提交（`git log --oneline <上个 tag>..HEAD`），据此定档位与新版本号；
 2. 改 `owstats/version.py` → 同步 `pyproject.toml` → 同步 README 里出现版本号的位置；
-3. 跑验证：`ruff check .`、`python -m compileall -q owstats`、`python -m pytest tests -q`（缺 sqlalchemy 时 `--ignore=tests/test_schema.py`；**只跑存量用例，不新增**）；
+3. 跑验证：`ruff check .`、`python -m compileall -q owstats`、`python -m pytest tests -q`（缺 sqlalchemy 时 `--ignore=tests/test_schema.py --ignore=tests/test_accounts.py`；**只跑存量用例，不新增**）；
 4. 向用户展示：待发布提交列表、改动摘要、新版本号与候选 tag，取得确认；
 5. commit（版本号变更单独一条 `chore(release): 发布 vX.Y.Z`），tag 需**单独**授权后推。
 

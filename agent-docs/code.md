@@ -23,8 +23,10 @@ python -m compileall -q owstats                # 语法 / 字节码
 python -m pytest tests -q                      # 离线单测
 ```
 
-`tests/test_schema.py` 需要真实 `sqlalchemy`（它会 import `owstats/schema.py`）：环境里没有 sqlalchemy 时用
-`python -m pytest tests -q --ignore=tests/test_schema.py` 跑其余用例，并在汇报里说明跳过了哪一支。
+`tests/test_schema.py` 与 `tests/test_accounts.py` 需要真实 `sqlalchemy`（前者 import `owstats/schema.py`，
+后者 import `owstats/migrate.py`，两个模块顶部都 `from sqlalchemy import ...`）。环境里没有 sqlalchemy 时用
+`python -m pytest tests -q --ignore=tests/test_schema.py --ignore=tests/test_accounts.py` 跑其余用例，
+并在汇报里说明跳过了哪两支。
 
 这三条是**验证**，不是测试要求：`pytest` 只跑仓库里既有的用例，**不新增用例**（规则见 §9）。
 

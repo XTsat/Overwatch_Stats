@@ -15,7 +15,7 @@
 - [ ] 敏感：新增的 token / 密码 / role_id 没有进日志、进聊天、进 URL 查询串；配置项是 `secret=True`
 - [ ] 数据：新落盘只写 `const.DATA_DIR` 或数据库，没写插件自身目录；文本 IO 是 `utf-8`，写文件用原子写
 - [ ] 注释：只写 non-obvious 的原因，无被注释掉的旧代码、无「临时」中间态
-- [ ] 测试：**没有新增测试文件 / 用例**（除非用户要求）；既有 `tests/` 跑到全绿：`python -m pytest tests -q`（缺 sqlalchemy 时 `--ignore=tests/test_schema.py`）
+- [ ] 测试：**没有新增测试文件 / 用例**（除非用户要求）；既有 `tests/` 跑到全绿：`python -m pytest tests -q`（缺 sqlalchemy 时同时 `--ignore=tests/test_schema.py --ignore=tests/test_accounts.py`，这两个都 import 了 sqlalchemy）
 - [ ] 静态检查：`ruff check .` 无输出、`python -m compileall -q owstats` 通过
 
 ## 提交前（只在 commit 前查一次，不提交就不用过）
