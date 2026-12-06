@@ -29,6 +29,7 @@ from .const import (
     DEFAULT_BACKEND_HOST,
     DEFAULT_BACKEND_PORT,
     DEFAULT_BACKEND_REPO,
+    PLUGIN_NAME,
 )
 
 CONFIG_DEFAULT = {
@@ -178,7 +179,8 @@ CONFIG_DEFAULT = {
     "whitelist_groups": GsListStrConfig("豁免群", "维护模式豁免的群号列表", []),
 }
 
-CONFIG = StringConfig("OverwatchStats", CONFIG_PATH, CONFIG_DEFAULT)
+# 配置名必须与 Plugins(name=...) 一致，否则配置页与插件对不上号
+CONFIG = StringConfig(PLUGIN_NAME, CONFIG_PATH, CONFIG_DEFAULT)
 
 
 def get_config(key: str) -> Any:

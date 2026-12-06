@@ -10,11 +10,15 @@ from gsuid_core.logger import logger
 from gsuid_core.server import on_core_start
 from gsuid_core.sv import Plugins
 
+from .const import PLUGIN_NAME
 from .version import OverwatchStatsVersion
 
 # 前缀 ow 与老用户习惯一致；allow_empty_prefix=False 避免和其它插件撞裸指令。
+# name 必须与磁盘目录名一致（GsCore 按 plugins/<目录名> 反查 SV.plugins），
+# 写死常量会在仓库改名后失配：匹配失败时框架用 plugins_sample 重建 Plugins，
+# force_prefix 就丢了，30+ 条指令退化成裸指令污染全群。
 Plugins(
-    name="OverwatchStats",
+    name=PLUGIN_NAME,
     force_prefix=["ow"],
     allow_empty_prefix=False,
     priority=3,

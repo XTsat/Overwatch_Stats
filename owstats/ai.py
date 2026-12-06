@@ -11,8 +11,10 @@ from typing import Any
 
 from gsuid_core.logger import logger
 
-PLUGIN_NAME = "OverwatchStats"
-ALIAS_SCOPE = "OverwatchStats"
+from .const import PLUGIN_NAME
+
+# 别名 scope 用插件自己的注册名，热重载时按同一 id 覆盖
+ALIAS_SCOPE = PLUGIN_NAME
 
 # 用户在自然语言里对「守望先锋」的常见叫法；scope 用插件自己的业务域，避免串味。
 ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (

@@ -18,6 +18,7 @@ from pathlib import Path
 
 from gsuid_core.logger import logger
 
+from ..const import PLUGIN_NAME
 from ..version import OverwatchStatsVersion
 from .data import HELP_SECTIONS, build_plugin_help
 
@@ -38,7 +39,7 @@ def _prefix() -> str:
     try:
         from gsuid_core.sv import get_plugin_available_prefix
 
-        return get_plugin_available_prefix("OverwatchStats") or "ow"
+        return get_plugin_available_prefix(PLUGIN_NAME) or "ow"
     except Exception:  # noqa: BLE001 - 取不到前缀时用项目默认值，不该让帮助失败
         return "ow"
 

@@ -15,6 +15,7 @@ from pathlib import Path
 from gsuid_core.help.utils import register_help
 from gsuid_core.logger import logger
 
+from ..const import PLUGIN_NAME
 from .data import (
     HELP_TEXT,
     QUICK_GUIDE,
@@ -50,6 +51,6 @@ def register_ow_help() -> None:
     except (OSError, ValueError, ImportError) as exc:
         logger.warning(f"[OverwatchStats] 读取帮助图标失败，使用默认图标: {exc}")
     try:
-        register_help("OverwatchStats", "ow帮助", icon)
+        register_help(PLUGIN_NAME, "ow帮助", icon)
     except Exception as exc:  # noqa: BLE001 - 帮助注册失败不该影响插件加载
         logger.warning(f"[OverwatchStats] 注册全局帮助失败: {exc}")
