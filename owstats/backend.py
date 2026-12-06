@@ -138,12 +138,16 @@ async def request_image(
     payload: dict[str, Any] | None = None,
     timeout: int = DEFAULT_TIMEOUT,
     retry: bool = True,
+    privileged: bool = False,
 ) -> tuple[bytes | None, dict[str, Any] | None, str]:
     """请求后端出图接口，返回 ``(图片字节, 错误结构, 错误码)``。
 
     多地址时按顺序切换；业务错误不切换，网络错误才切换。
+
+    ``privileged`` 为真时优先用「白名单走单独后端」配置里的地址（管理员/白名单
+    的查询走独立后端，和普通用户抢不同的限流额度）。
     """
-    urls = candidate_urls()
+    urls = candidate_urls(privileged)
     last: tuple[bytes | None, dict[str, Any] | None, str] = (
         None,
         {"error": "network_error", "message": FRIENDLY_UPSTREAM_ERRORS["network_error"]},

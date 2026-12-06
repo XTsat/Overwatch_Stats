@@ -139,7 +139,7 @@ def _format_accounts(accounts: list[dict] | None) -> str:
         token = str(acc.get("token") or "").strip()
         if not token or role_id <= 0:
             # 跳过无效账号
-            logger.warning(f"[OverwatchStats][部署] 跳过无效账号配置: name={name}, role_id={role_id}")
+            logger.warning(f"[OverwatchStats][部署] 跳过无效账号配置: name={name}")
             continue
         # 后端启动时会拒绝重名账号（config/loader.py 抛 ValueError、进程直接退出），
         # 而备注是用户自己填的、迁移来的旧记录常常整批同名，这里统一补成唯一名字。

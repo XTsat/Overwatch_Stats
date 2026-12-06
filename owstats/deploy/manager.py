@@ -16,6 +16,7 @@ from typing import Optional
 
 from gsuid_core.logger import logger
 
+from ..const import DEFAULT_BACKEND_REPO
 from . import config_writer, git_ops, process_runner, uninstaller, venv_ops
 
 # 部署状态常量
@@ -253,7 +254,12 @@ class DeployManager:
 
     @property
     def repo_url(self) -> str:
-        return str(self._config.get("backend_repo_url", "https://github.com/AddOneSecondL/Overstats.git"))
+        return str(self._config.get("backend_repo_url", DEFAULT_BACKEND_REPO) or DEFAULT_BACKEND_REPO)
+
+    @property
+    def repo_ref(self) -> str:
+        """要锁定的后端版本（tag / 分支 / commit）。空串表示跟随默认分支。"""
+        return str(self._config.get("backend_repo_ref", "") or "").strip()
 
     @property
     def has_dashen_accounts(self) -> bool:
@@ -376,7 +382,14 @@ class DeployManager:
         AI 锐评**只**用 GsCore 的模型配置，插件不再提供自定义接口三元组：
         同一份凭据让用户抄两遍没有意义，而且插件侧留一套就等于多一份泄漏面。
         GsCore 没配模型时返回空字典，后端会退化成不带锐评出图。
+
+        **默认不共享**：读取 GsCore 的 api_key 并明文写进另一个子项目的
+        config.py 属于跨项目凭据外泄，必须由管理员显式打开
+        「共享 GsCore 模型凭据」才会生效。
         """
+        if not bool(self._config.get("share_core_ai_credentials")):
+            logger.info("[OverwatchStats] 未开启「共享 GsCore 模型凭据」，AI 锐评不启用")
+            return {}
         credentials = read_core_ai_credentials()
         if not credentials:
             logger.info("[OverwatchStats] 没有可用的 GsCore 模型配置，AI 锐评不启用")
@@ -531,19 +544,38 @@ class DeployManager:
 
                 # 3. clone 或 pull
                 if self._backend_dir.exists() and (self._backend_dir / ".git").exists():
-                    logs.append("[3/6] 检测到已有后端代码，执行 git pull 更新...")
-                    ok, msg = await git_ops.pull(self._backend_dir)
-                    if not ok:
-                        # pull 失败尝试强制重置
-                        logs.append(f"[3/6] git pull 失败: {msg}，尝试强制重置...")
-                        ok, msg = await git_ops.fetch_and_reset(self._backend_dir)
+                    if self.repo_ref:
+                        # 配置了固定版本就切到该版本，而不是拉最新——
+                        # 上游默认分支随时可能被改动，装进来的必须是审计过的那一版
+                        logs.append(f"[3/6] 已锁定后端版本 {self.repo_ref}，切换到该版本...")
+                        ok, msg = await git_ops.checkout_ref(self._backend_dir, self.repo_ref)
                         if not ok:
                             self._set_state(STATE_FAILED, msg)
-                            return DeployResult(False, f"代码更新失败: {msg}", logs, time.time() - start_time)
-                    logs.append(f"[3/6] 代码更新: {msg}")
+                            return DeployResult(False, f"切换后端版本失败: {msg}", logs, time.time() - start_time)
+                        logs.append(f"[3/6] 版本切换: {msg}")
+                        self._git_commit = await git_ops.get_commit_hash(self._backend_dir)
+                        logs.append(f"[3/6] 当前 commit: {self._git_commit}")
+                    else:
+                        logs.append("[3/6] 检测到已有后端代码，执行 git pull 更新...")
+                        ok, msg = await git_ops.pull(self._backend_dir)
+                        if not ok:
+                            # pull 失败尝试强制重置
+                            logs.append(f"[3/6] git pull 失败: {msg}，尝试强制重置...")
+                            ok, msg = await git_ops.fetch_and_reset(self._backend_dir)
+                            if not ok:
+                                self._set_state(STATE_FAILED, msg)
+                                return DeployResult(False, f"代码更新失败: {msg}", logs, time.time() - start_time)
+                        logs.append(f"[3/6] 代码更新: {msg}")
                 else:
                     logs.append(f"[3/6] 首次部署，正在克隆仓库: {self.repo_url}")
-                    ok, msg = await git_ops.clone(self.repo_url, self._backend_dir)
+                    if self.repo_ref:
+                        logs.append(f"[3/6] 锁定后端版本: {self.repo_ref}")
+                    else:
+                        logger.warning(
+                            "[OverwatchStats][部署] 未配置「后端代码版本」，将安装上游默认分支最新代码；"
+                            "建议填一个已审计的 tag / commit 以固定版本"
+                        )
+                    ok, msg = await git_ops.clone(self.repo_url, self._backend_dir, self.repo_ref)
                     if not ok:
                         self._set_state(STATE_FAILED, msg)
                         return DeployResult(False, msg, logs, time.time() - start_time)

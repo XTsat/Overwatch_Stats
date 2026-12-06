@@ -142,24 +142,111 @@ async def check_git_available() -> bool:
     return rc == 0
 
 
-async def clone(repo_url: str, target_dir: str | Path) -> tuple[bool, str]:
+# 仓库地址白名单：只允许 https://。scp 形式（git@host:repo）、file://、ext::
+# 以及任何以 "-" 开头的字符串都可能变成 git 的选项注入或本地路径读取。
+_REPO_URL_RE = re.compile(r"^https://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]+$")
+# tag / branch / commit：只允许安全字符，且不能以 "-" 开头（防选项注入）
+_REF_RE = re.compile(r"^[A-Za-z0-9._][A-Za-z0-9._/-]{0,99}$")
+_COMMIT_RE = re.compile(r"^[0-9a-f]{7,40}$")
+
+
+def sanitize_repo_url(repo_url: str) -> str | None:
+    """校验仓库地址；不合法返回 ``None``。
+
+    只接受 https://：http 明文、ssh、本地路径都会被当成潜在注入入口。
+    """
+    url = (repo_url or "").strip()
+    if not url or url.startswith("-") or not _REPO_URL_RE.match(url):
+        return None
+    return url
+
+
+def sanitize_ref(ref: str) -> str | None:
+    """校验 tag / 分支 / 提交号；不合法返回 ``None``，空串表示「跟随默认分支」。"""
+    value = (ref or "").strip()
+    if not value:
+        return ""
+    if value.startswith("-") or not _REF_RE.match(value):
+        return None
+    return value
+
+
+def _clone_args(url: str, target: Path, ref: str) -> list[str]:
+    """构造 clone 参数：``--`` 之后的都当位置参数，杜绝 URL/路径被当成选项。"""
+    args = ["clone", "--depth", "1"]
+    if ref and not _COMMIT_RE.match(ref):
+        # 分支 / tag 可以直接 --branch；提交号走 clone 后再 fetch
+        args += ["--branch", ref]
+    args += ["--", url, str(target)]
+    return args
+
+
+async def _checkout_commit(target: Path, ref: str) -> tuple[bool, str]:
+    """把工作区切到指定提交（--depth 1 克隆拿不到任意历史时按需补取）。"""
+    rc, _, stderr = await _run_git(["fetch", "--depth", "1", "origin", ref], cwd=target, timeout=300.0)
+    if rc != 0:
+        return False, f"拉取指定提交 {ref} 失败: {stderr[:200]}"
+    rc, _, stderr = await _run_git(["checkout", "--detach", "FETCH_HEAD"], cwd=target, timeout=120.0)
+    if rc != 0:
+        return False, f"切换到提交 {ref} 失败: {stderr[:200]}"
+    return True, ""
+
+
+async def checkout_ref(repo_dir: str | Path, ref: str) -> tuple[bool, str]:
+    """把已克隆的仓库切到指定 tag / 分支 / 提交（用于锁定已审计版本）。"""
+    pinned = sanitize_ref(ref)
+    if pinned is None:
+        return False, "后端代码版本不合法：只允许字母、数字与 . _ / -"
+    if not pinned:
+        return False, "没有配置要切换的版本"
+    target = Path(repo_dir)
+    if _COMMIT_RE.match(pinned):
+        ok, message = await _checkout_commit(target, pinned)
+        return (True, f"已切换到提交 {pinned}") if ok else (False, message)
+    rc, _, stderr = await _run_git(["fetch", "--depth", "1", "origin", pinned], cwd=target, timeout=300.0)
+    if rc != 0:
+        return False, f"拉取版本 {pinned} 失败: {stderr[:200]}"
+    rc, _, stderr = await _run_git(["checkout", "--force", "FETCH_HEAD"], cwd=target, timeout=120.0)
+    if rc != 0:
+        return False, f"切换到版本 {pinned} 失败: {stderr[:200]}"
+    return True, f"已切换到版本 {pinned}"
+
+
+async def clone(repo_url: str, target_dir: str | Path, ref: str = "") -> tuple[bool, str]:
     """克隆仓库到目标目录；网络错误时按 GsCore 镜像 / 内置加速重试。
+
+    Args:
+        repo_url: 仓库地址，**必须是 https://**（其余形式一律拒绝）。
+        target_dir: 目标目录。
+        ref: 要锁定的 tag / 分支 / 提交号；空串表示跟随默认分支。
+            ``ow后端 部署`` 默认使用配置里的「后端代码版本」，用于锁定已审计版本，
+            避免上游被篡改后装进宿主机。
 
     Returns:
         (success, message) — message 中包含加速启用信息（若使用了加速）
     """
+    url = sanitize_repo_url(repo_url)
+    if url is None:
+        return False, "仓库地址不合法：只允许 https:// 开头的地址（不接受 ssh / 本地路径 / 以 - 开头的字符串）"
+    pinned = sanitize_ref(ref)
+    if pinned is None:
+        return False, "后端代码版本不合法：只允许字母、数字与 . _ / -"
+
     target = Path(target_dir)
     if target.exists() and any(target.iterdir()):
         return False, f"目标目录已存在且非空: {target}"
 
     target.parent.mkdir(parents=True, exist_ok=True)
+    args = _clone_args(url, target, pinned)
 
-    rc, stdout, stderr = await _run_git(
-        ["clone", "--depth", "1", repo_url, str(target)],
-        timeout=600.0,
-    )
+    rc, stdout, stderr = await _run_git(args, timeout=600.0)
     if rc == 0:
-        return True, f"克隆成功: {repo_url}"
+        if pinned and _COMMIT_RE.match(pinned):
+            ok, message = await _checkout_commit(target, pinned)
+            if not ok:
+                return False, message
+        suffix = f" @ {pinned}" if pinned else "（未锁定版本，跟随默认分支）"
+        return True, f"克隆成功: {url}{suffix}"
 
     if rc == 127:
         return False, "未检测到 git 命令，请先安装 git 并确保在 PATH 中可用。"
@@ -175,11 +262,16 @@ async def clone(repo_url: str, target_dir: str | Path) -> tuple[bool, str]:
     for i, prefix in enumerate(_proxy_candidates(), start=1):
         if target.exists():
             shutil.rmtree(target, ignore_errors=True)
-        proxy_url = _apply_proxy(repo_url, prefix)
+        proxy_url = _apply_proxy(url, prefix)
         label = prefix.rstrip("/")
         messages.append(f"   [{i}] 尝试加速: {label}")
-        rc, stdout, stderr = await _run_git(["clone", "--depth", "1", proxy_url, str(target)], timeout=600.0)
+        rc, stdout, stderr = await _run_git(_clone_args(proxy_url, target, pinned), timeout=600.0)
         if rc == 0:
+            if pinned and _COMMIT_RE.match(pinned):
+                ok, message = await _checkout_commit(target, pinned)
+                if not ok:
+                    messages.append(f"   ❌ {message}")
+                    continue
             messages.append(f"   ✅ 加速克隆成功: {label}")
             return True, "\n".join(messages)
         messages.append(f"   ❌ 加速 {label} 失败: {(stderr or stdout)[:150]}")

@@ -69,7 +69,29 @@ CONFIG_DEFAULT = {
     ),
     "backend_host": GsStrConfig("自托管监听地址", "留空的后端地址时才用；容器部署可改 0.0.0.0", DEFAULT_BACKEND_HOST),
     "backend_port": GsIntConfig("自托管端口", "与「后端地址」里的端口保持一致", DEFAULT_BACKEND_PORT),
-    "backend_repo_url": GsStrConfig("后端代码地址", "自托管时克隆的仓库", DEFAULT_BACKEND_REPO),
+    "backend_repo_url": GsStrConfig(
+        "后端代码地址",
+        "自托管时克隆的仓库，只接受 https:// 地址（ssh / 本地路径会被拒绝）",
+        DEFAULT_BACKEND_REPO,
+    ),
+    "backend_repo_ref": GsStrConfig(
+        "后端代码版本",
+        "要锁定的 tag / commit（推荐填 commit）。留空则跟随上游默认分支，"
+        "上游被篡改时会把有问题的代码装进本机；部署时填了就用它，更新时切到它",
+        "",
+    ),
+    "auto_install_backend": GsBoolConfig(
+        "按需自动安装后端",
+        "关闭时只有管理员发「ow后端 部署」才会下载安装；"
+        "开启后管理员/白名单发查询时也可自动安装（普通用户始终不会触发下载）",
+        False,
+    ),
+    "share_core_ai_credentials": GsBoolConfig(
+        "共享 GsCore 模型凭据",
+        "开启后把 GsCore 的 OpenAI 兼容地址与 api_key 明文写入后端配置以启用 AI 锐评；"
+        "默认关闭，避免把本实例的密钥交给外部子项目",
+        False,
+    ),
     "backend_python": GsStrConfig(
         "后端 Python 解释器",
         "留空则用当前 GsCore 的 Python；单独指定可避免依赖冲突",

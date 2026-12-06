@@ -18,7 +18,7 @@ from owstats.autodeploy import (
     ACTION_WAIT,
     decide,
 )
-from owstats.const import MSG_AUTO_FAILED, MSG_AUTO_INSTALL, MSG_AUTO_INSTALLING
+from owstats.const import MSG_AUTO_FAILED, MSG_AUTO_INSTALL, MSG_AUTO_INSTALL_DISABLED, MSG_AUTO_INSTALLING
 
 
 class _Result:
@@ -47,6 +47,9 @@ class _Manager:
 
     def last_failure(self) -> tuple[str, float]:
         return self._failure
+
+    def refresh_config(self, config: dict) -> None:
+        self.refreshed = dict(config)
 
     async def deploy(self) -> _Result:
         self.deploy_calls += 1
@@ -180,14 +183,41 @@ def test_ensure_reports_cooldown_reason(tmp_path, monkeypatch) -> None:
     assert manager.deploy_calls == 0
 
 
+class _Ev:
+    """事件的最小替身：只带权限判定要用到的字段。"""
+
+    def __init__(self, pm: int) -> None:
+        self.user_id = "10001"
+        self.group_id = ""
+        self.user_pm = pm
+
+
+def test_ensure_does_not_download_for_普通用户(tmp_path, monkeypatch) -> None:
+    """普通群友的查询绝不能触发 clone + pip（等于在宿主机跑第三方代码）。"""
+    from owstats import config as cfg
+
+    manager = _Manager()
+    _patch(monkeypatch, tmp_path, manager, [False])
+    monkeypatch.setattr(cfg, "get_config", lambda key, default=None: True if key == "auto_install_backend" else default)
+    ready, hint = asyncio.run(autodeploy.ensure_backend(_Ev(pm=6)))
+    assert ready is False
+    assert hint == MSG_AUTO_INSTALL_DISABLED
+    assert manager.deploy_calls == 0
+
+
 def test_ensure_launches_background_deploy_once(tmp_path, monkeypatch) -> None:
+    from owstats import config as cfg
+
     manager = _Manager()
     _patch(monkeypatch, tmp_path, manager, [False, False])
+    # 只有管理员显式开了开关，才允许查询触发安装
+    monkeypatch.setattr(cfg, "get_config", lambda key, default=None: True if key == "auto_install_backend" else default)
+    ev = _Ev(pm=0)
 
     async def _main() -> tuple[bool, str]:
-        result = await autodeploy.ensure_backend()
+        result = await autodeploy.ensure_backend(ev)
         # 并发进来的第二条指令不该再排一次安装
-        second = await autodeploy.ensure_backend()
+        second = await autodeploy.ensure_backend(ev)
         assert second == (False, MSG_AUTO_INSTALLING)
         for _ in range(10):
             await asyncio.sleep(0)

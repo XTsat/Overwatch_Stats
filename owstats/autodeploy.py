@@ -9,6 +9,10 @@
 
 - 只有「后端地址」留空（``auto`` 模式）才自动装。填了地址 = 用户自己维护后端，
   再装一份只会白占端口和磁盘。
+- **默认不由普通用户查询触发下载安装**：安装会去第三方仓库 clone + pip install +
+  起进程，等于在宿主机执行远端代码。只有管理员（或白名单）触发、且管理员在配置里
+  打开了「按需自动安装」时才允许；否则只提示让他发 ``ow后端 部署``。
+  代码已就位、只差进程的启动（``ACTION_START``）不下载任何东西，仍可自动完成。
 - 同一时刻只跑一次部署：内存里的任务 + ``provisioning.lock`` 文件锁双保险，
   插件热重载后旧任务还没结束也不会并发 clone / pip。
 - 失败后进冷却期，不因为群里每来一条指令就重跑几分钟的安装；
@@ -31,9 +35,10 @@ from .const import (
     MSG_AUTO_FAILED,
     MSG_AUTO_FAILED_UNKNOWN,
     MSG_AUTO_INSTALL,
+    MSG_AUTO_INSTALL_DISABLED,
     MSG_AUTO_INSTALLING,
 )
-from .runtime import get_manager
+from .runtime import config_snapshot, get_manager
 
 if TYPE_CHECKING:
     from .deploy.manager import DeployManager
@@ -143,7 +148,25 @@ def _failure_age(manager: "DeployManager") -> float | None:
     return max(0.0, time.time() - failed_at)
 
 
-async def ensure_backend() -> tuple[bool, str]:
+def auto_install_allowed(ev: "object | None") -> bool:
+    """这次查询能否触发「下载并安装后端」。
+
+    安装会克隆第三方仓库、跑 pip、起进程，属于在宿主机执行远端代码，
+    因此要求**两个条件同时成立**：管理员在配置里显式开启 + 触发者本身是
+    管理员/白名单。普通群友发一条查询绝不会引起任何下载。
+    """
+    if ev is None:
+        return False
+    from . import config as cfg
+
+    if not bool(cfg.get_config("auto_install_backend")):
+        return False
+    from .context import user_is_privileged
+
+    return user_is_privileged(ev)  # type: ignore[arg-type] - 只读 ev 的用户/群字段
+
+
+async def ensure_backend(ev: "object | None" = None) -> tuple[bool, str]:
     """发请求前的兜底：保证后端可用，或在后台把它装起来。
 
     Returns:
@@ -154,6 +177,12 @@ async def ensure_backend() -> tuple[bool, str]:
     if manager is None:
         # 部署子系统没起来（导入失败等）：不接管，让请求层自己报 network_error
         return True, ""
+    # 刷新配置快照：管理员可能刚改过「后端代码版本 / 是否允许自动安装」，
+    # 不刷新就会一直用启动时那份（改了配置必须重启才生效，容易误判）
+    try:
+        manager.refresh_config(config_snapshot())
+    except Exception as exc:  # noqa: BLE001 - 刷新失败不该挡住查询
+        logger.debug(f"[OverwatchStats] 刷新配置快照失败: {exc}")
     if not manager.is_auto_mode:
         return True, ""
 
@@ -178,6 +207,9 @@ async def ensure_backend() -> tuple[bool, str]:
         return await _start_existing(manager)
 
     # ACTION_DEPLOY
+    if not auto_install_allowed(ev):
+        logger.info("[OverwatchStats] 后端未就绪，普通查询不触发自动安装（请管理员执行 ow后端 部署）")
+        return False, MSG_AUTO_INSTALL_DISABLED
     _launch_deploy(manager)
     return False, MSG_AUTO_INSTALL
 

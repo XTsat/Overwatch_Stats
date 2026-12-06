@@ -244,12 +244,19 @@ async def render(
         return False
     if progress:
         await send_progress(bot, ev, progress)
-    # 后端没起来就地装/起（填了「后端地址」的用户不受影响，见 autodeploy.py）
-    ready, hint = await ensure_backend()
+    # 后端没起来就地起（填了「后端地址」的用户不受影响，见 autodeploy.py）。
+    # 传 ev 是为了让「是否允许下载安装」按触发者身份判断：普通群友不会引起下载。
+    ready, hint = await ensure_backend(ev)
     if not ready:
         await send_text(bot, ev, hint)
         return False
-    image, error, code = await request_image(endpoint, payload, timeout=timeout)
+    image, error, code = await request_image(
+        endpoint,
+        payload,
+        timeout=timeout,
+        # 管理员/白名单走「单独后端」时才传 True（配置没开时 backend 层自己忽略）
+        privileged=user_is_privileged(ev),
+    )
     if image:
         return await send_image(bot, ev, image)
     logger.debug(f"[OverwatchStats] {endpoint} 查询失败 code={code} error={error}")
