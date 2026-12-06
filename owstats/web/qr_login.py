@@ -16,7 +16,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
+import shutil
+import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
@@ -24,6 +27,8 @@ from pathlib import Path
 from typing import Any
 
 from gsuid_core.logger import logger
+
+from .guard import RateLimiter, prune_sessions
 
 DS_HOME = "https://ds.163.com/"
 QR_TTL = 180.0
@@ -143,25 +148,60 @@ window.chrome = window.chrome || {runtime: {}};
 """
 
 
-# 持久化浏览器配置目录。
+# 浏览器配置目录：**一次登录一个，用完即删**。
 #
-# 每次登录都开全新临时浏览器，指纹和 cookie 全变，风控会当成陌生设备，
-# 更容易弹验证码。复用同一个 user-data-dir 后，浏览器在网易看来就是
-# 「同一台设备反复访问」，滑块出现概率明显降低（也更像真人使用习惯）。
-# 这不是绕过验证：真弹出来仍然要你手动过。
-_PROFILE_DIR = None
+# 历史做法是所有用户共用 data/OverwatchStats/browser_profile：
+# 1. 前一个用户登录成功后，GOD_UUID / GL-XSRF-TOKEN 与 localStorage 全留在
+#    这个目录里；下一个用户发起登录时浏览器直接带着**别人的登录态**起来，
+#    _wait_logged_in() 看到 GOD_UUID 就判定「已登录」，于是把上一个人的
+#    role_id 与 ds_token 写进新用户名下——跨用户凭据串号；
+# 2. Chromium 对 user_data_dir 加独占锁，两个人同时登录第二个直接锁冲突崩溃。
+#
+# 现在每次会话 mkdtemp 一个独立目录，登录结束（成功/失败/超时/取消）立刻
+# 递归删除：凭据不落盘、不跨用户、不并发抢锁。代价是每次都是「新设备」，
+# 网易侧弹验证码的概率略高，但安全性优先。
+_PROFILE_ROOT: "Path | None" = None
+
+# 同时最多开几个 Chromium：每个约 200-400MB，不限并发能被反复点击打爆内存。
+BROWSER_SLOTS = 2
+_SLOTS = threading.BoundedSemaphore(BROWSER_SLOTS)
 
 
-def profile_dir() -> "Path":
-    """登录用的持久化浏览器配置目录（懒加载，避免 import 时就建目录）。"""
-    global _PROFILE_DIR
-    if _PROFILE_DIR is None:
+
+class BrowserBusy(LoginUnavailable):
+    """并发登录已满（Chromium 名额用尽），属于「暂时不可用」而不是崩溃。"""
+
+
+def _profile_root() -> Path:
+    """临时配置目录的父目录（懒加载，避免 import 时就建目录）。"""
+    global _PROFILE_ROOT
+    if _PROFILE_ROOT is None:
         from ..const import DATA_DIR
 
-        path = Path(DATA_DIR) / "browser_profile"
+        # 老版本留下的共享目录里有历史用户 cookie，首次运行时一并删掉
+        legacy = Path(DATA_DIR) / "browser_profile"
+        if legacy.is_dir():
+            shutil.rmtree(legacy, ignore_errors=True)
+            logger.info("[OverwatchStats] 已清理历史共享浏览器配置目录（含旧登录态）")
+        path = Path(DATA_DIR) / "browser_profiles"
         path.mkdir(parents=True, exist_ok=True)
-        _PROFILE_DIR = path
-    return _PROFILE_DIR
+        _PROFILE_ROOT = path
+    return _PROFILE_ROOT
+
+
+def new_profile_dir() -> Path:
+    """给一次登录会话分配全新的浏览器配置目录（调用方负责用完删除）。"""
+    return Path(tempfile.mkdtemp(prefix="login-", dir=str(_profile_root())))
+
+
+def release_profile_dir(path: "Path | None") -> None:
+    """删除会话的浏览器配置目录；删不掉只记日志（幂等清理路径）。"""
+    if path is None:
+        return
+    try:
+        shutil.rmtree(path, ignore_errors=True)
+    except Exception as exc:  # noqa: BLE001 - 清理失败不该影响登录结果
+        logger.debug(f"[OverwatchStats] 清理浏览器配置目录失败: {exc}")
 
 
 _GRAB_QR_JS = """async () => {
@@ -405,7 +445,7 @@ def resolve_and_fetch_token(page: Any, role_id: int = 0) -> dict[str, Any]:
                 if found not in sniffed:
                     sniffed.append(found)
             if sniffed:
-                logger.info(f"[OverwatchStats] 从 {url.split('?')[0]} 抓到 role_id 候选: {sniffed}")
+                logger.info(f"[OverwatchStats] 从 {url.split('?')[0]} 抓到 role_id 候选 {len(sniffed)} 个")
 
         page.on("response", _on_response)
         try:
@@ -432,7 +472,7 @@ def resolve_and_fetch_token(page: Any, role_id: int = 0) -> dict[str, Any]:
                 if value > 0 and value not in candidates:
                     candidates.append(value)
             if candidates:
-                logger.info(f"[OverwatchStats] role_id 候选: {candidates}（来源 {info.get('source')}）")
+                logger.info(f"[OverwatchStats] role_id 候选 {len(candidates)} 个（来源 {info.get('source')}）")
             else:
                 tried = info.get("tried") or []
                 logger.info(f"[OverwatchStats] 没有 role_id 候选，已尝试: {' / '.join(tried) or '无'}")
@@ -495,165 +535,32 @@ def start(user_id: str, role_id: int = 0, timeout: float = QR_TTL, bot_id: str =
     error: list[BaseException] = []
 
     def worker() -> None:
-        sync_playwright = _require_playwright()
-        with sync_playwright() as pw:
-            # 用持久化配置启动：复用 cookie/指纹，降低被当成陌生设备而弹验证的概率。
-            # launch_persistent_context 自带 context，不需要再 new_context。
-            context = pw.chromium.launch_persistent_context(
-                str(profile_dir()),
-                headless=True,
-                viewport={"width": 1280, "height": 900},
-                args=[
-                    "--no-sandbox",
-                    "--disable-dev-shm-usage",
-                    # 关掉自动化标志，配合 _STEALTH_JS 一起降低被识别概率
-                    "--disable-blink-features=AutomationControlled",
-                ],
-            )
+        profile = new_profile_dir()
+        try:
+            if not _SLOTS.acquire(timeout=30):
+                busy = BrowserBusy(f"同时进行的登录已有 {BROWSER_SLOTS} 个，请稍后重试")
+                error.append(busy)
+                # 会话状态也要写：调用方可能早已返回（start 只等一小段），
+                # 光往 error 里塞异常，页面轮询会一直看到「等待中」。
+                session.status = "failed"
+                session.message = str(busy)
+                return
             try:
-                context.add_init_script(_STEALTH_JS)
-                page = context.pages[0] if context.pages else context.new_page()
-                page.goto(DS_HOME, timeout=45000, wait_until="domcontentloaded")
-                for sel in ("text=登录", "text=登录/注册"):
-                    try:
-                        page.locator(sel).first.click(timeout=4000)
-                        break
-                    except Exception:  # noqa: BLE001 - 选择器随页面版本变，找不到就跳过
-                        continue
-                src = page.evaluate(_GRAB_QR_JS)
-                if not src:
-                    raise RuntimeError("没能在页面上找到登录二维码")
-                match = re.search(r"uuid=([0-9a-f]+)", src)
-                if not match:
-                    raise RuntimeError("二维码地址里没有 uuid")
-                uuid = match.group(1)
-                resp = page.request.get(src)
-                if resp.status != 200:
-                    raise RuntimeError(f"下载二维码失败 HTTP {resp.status}")
-                session.qr_image = resp.body()
-                ready.set()
-
-                # ── 轮询扫码 ──
-                deadline = time.time() + timeout
-                while time.time() < deadline:
-                    if session._cancel.is_set():
-                        session.status = "expired"
-                        session.message = "已取消"
-                        return
-                    try:
-                        state = page.evaluate(_POLL_JS, uuid)
-                    except Exception as exc:  # noqa: BLE001
-                        # 扫码后页面常常会自动跳转（登录成功会重定向），
-                        # 此时 evaluate 会报 "Execution context was destroyed"。
-                        # 这其实**是好消息**：说明登录动作已经发生。
-                        msg = str(exc)
-                        if "Execution context was destroyed" in msg or "navigation" in msg.lower():
-                            logger.info("[OverwatchStats] 检测到页面跳转，判断为已登录，进入取 token 阶段")
-                            break
-                        logger.debug(f"[OverwatchStats] 轮询异常，继续等待: {exc}")
-                        time.sleep(2)
-                        continue
-                    code = str(state.get("retCode") or "")
-                    if code == _ST_OK:
-                        break
-                    if code in _ST_DEAD:
-                        session.status = "expired"
-                        session.message = "二维码已失效，请重新发送 ow扫码"
-                        return
-                    if code in _ST_SCANNED and session.status == "waiting":
-                        # 中间态：手机已扫，等用户在大神 App 里点确认
-                        session.status = "scanned"
-                        session.message = "已扫码，请在手机上确认登录"
-                        logger.info("[OverwatchStats] 检测到二维码已被扫描，等待手机端确认")
-                    if code not in _ST_WAITING:
-                        # TIMEOUT / ERR 多为网络抖动或页面被跳走，继续等而不是判死
-                        logger.debug(f"[OverwatchStats] 扫码状态异常，继续等待: {state}")
-                    time.sleep(2)
-                else:
-                    session.status = "expired"
-                    session.message = "等待扫码超时，请重新发送 ow扫码"
-                    return
-
-                # ── 扫码确认完成：进入换 token 阶段 ──
-                session.status = "processing"
-                session.message = "已确认，正在换取 token…"
-                # 等登录态写入 cookie（GOD_UUID），否则 GL-Uid 为空会被判签名无效。
-                #
-                # 关键：确认扫码后**不要立刻跳转**。页面此时还在做「用扫码结果换会话」
-                # 的请求，马上 goto 会把这次请求打断，GOD_UUID 就永远写不进来。
-                # 所以先在原页面等，等不到再重新加载页面（加载后有 cookie 也能续上）。
-                login_state = {"ok": False, "uid": ""}
-                try:
-                    page.wait_for_timeout(2000)
-                    login_state = page.evaluate(_WAIT_LOGIN_JS)
-                except Exception as exc:  # noqa: BLE001 - 原页等不到就靠下面重载
-                    logger.debug(f"[OverwatchStats] 在原页面等待登录态失败: {exc}")
-                if login_state.get("ok"):
-                    logger.info("[OverwatchStats] 登录态已就绪（GOD_UUID 已写入）")
-                else:
-                    for attempt in range(3):
-                        try:
-                            page.goto(DS_HOME, timeout=45000, wait_until="domcontentloaded")
-                            login_state = page.evaluate(_WAIT_LOGIN_JS)
-                        except Exception as exc:  # noqa: BLE001 - 重试下一轮
-                            logger.debug(f"[OverwatchStats] 等待登录态失败（第 {attempt + 1} 次）: {exc}")
-                            login_state = {"ok": False, "uid": ""}
-                        if login_state.get("ok"):
-                            logger.info(f"[OverwatchStats] 重新加载后登录态就绪（第 {attempt + 1} 次）")
-                            break
-                        logger.info(f"[OverwatchStats] 登录态尚未就绪（第 {attempt + 1} 次），稍后重试")
-                        page.wait_for_timeout(2000)
-                if login_state.get("ok"):
-                    logger.info("[OverwatchStats] 登录态已就绪（GOD_UUID 已写入）")
-                else:
-                    logger.warning("[OverwatchStats] 登录态未就绪：GOD_UUID 为空，取 token 很可能失败")
-
-                # ── 识别 role_id 并换 token（与密码登录共用同一段逻辑）──
-                session.message = "正在换取 token…"
-                result = resolve_and_fetch_token(page, role_id)
-                token = str(result.get("token") or "")
-                confirmed_id = int(result.get("role_id") or 0)
-                last_raw = str(result.get("error") or "")
-
-                if not token:
-                    best = confirmed_id or 0
-                    session.role_id = best
-                    # role_id 的落库放在 async 侧（写数据库要走事件循环，线程里不能直接写）
-                    session.status = "failed"
-                    if "NOT_LOGGED_IN" in last_raw:
-                        session.message = (
-                            "扫码确认了，但登录态没建立起来（缺少 GOD_UUID）。\n"
-                            "请确认在大神 App 里真的点了「确认登录」，然后重发 ow扫码。"
-                        )
-                    elif "签名无效" in last_raw or '"code":825' in last_raw:
-                        session.message = (
-                            f"已识别到 role_id={best or '（未知）'}，但大神接口拒绝网页端签名（code 825）。\n"
-                            "token 需要在**大神 App** 里取一次，再发「ow登录」按页面提示补进来。"
-                        )
-                    else:
-                        session.message = (
-                            f"扫码成功，但换 token 失败。\n上游返回：{last_raw[:120] or '（无响应）'}\n"
-                            "可重发 ow扫码 再试一次；持续失败请查看 GsCore 日志"
-                        )
-                    return
-
-                session.ds_token = token
-                session.role_id = confirmed_id
-                session.status = "done"
-                session.message = "登录成功"
-            except BaseException as exc:  # noqa: BLE001 - 线程内必须兜住所有异常
-                if isinstance(exc, LoginUnavailable):
-                    error.append(exc)
-                else:
-                    logger.warning(f"[OverwatchStats] 扫码登录失败: {exc}")
-                    session.status = "failed"
-                    session.message = f"扫码登录失败：{exc}"
+                _run_session(session, profile, role_id, timeout, error, ready)
+            except BaseException as exc:  # noqa: BLE001 - 线程顶层必须兜住
+                # _run_session 开头的 _require_playwright() 在它自己的 try 之外，
+                # 缺依赖时会直接抛到这里；不兜住的话线程静默死掉，
+                # 调用方只会看到「二维码生成超时」这种误导性提示。
+                if not error:
+                    error.append(exc if isinstance(exc, LoginUnavailable) else LoginUnavailable(str(exc)))
+                session.status = "failed"
+                session.message = str(exc)
             finally:
-                ready.set()
-                try:
-                    context.close()
-                except Exception:  # noqa: BLE001 - 关闭失败不影响结果
-                    pass
+                _SLOTS.release()
+        finally:
+            # 无论成功、失败、超时还是取消，都要醒着等待方 + 删掉本次的浏览器配置目录
+            ready.set()
+            release_profile_dir(profile)
 
     thread = threading.Thread(target=worker, name="ow-qr-login", daemon=True)
     session._thread = thread
@@ -668,6 +575,177 @@ def start(user_id: str, role_id: int = 0, timeout: float = QR_TTL, bot_id: str =
     return session
 
 
+def _run_session(
+    session: QrSession,
+    profile: Path,
+    role_id: int,
+    timeout: float,
+    error: list[BaseException],
+    ready: threading.Event,
+) -> None:
+    """后台线程里的完整流程：开浏览器 → 抓二维码 → 轮询扫码 → 换 token。"""
+    sync_playwright = _require_playwright()
+    with sync_playwright() as pw:
+        # 用持久化上下文启动（launch_persistent_context 自带 context，不用再 new_context）。
+        # 目录是本次会话专属的空目录：会话结束由 worker 的 finally 删掉，不留任何登录态。
+        context = pw.chromium.launch_persistent_context(
+            str(profile),
+            headless=True,
+            viewport={"width": 1280, "height": 900},
+            args=[
+                "--no-sandbox",
+                "--disable-dev-shm-usage",
+                # 关掉自动化标志，配合 _STEALTH_JS 一起降低被识别概率
+                "--disable-blink-features=AutomationControlled",
+            ],
+        )
+        try:
+            context.add_init_script(_STEALTH_JS)
+            page = context.pages[0] if context.pages else context.new_page()
+            page.goto(DS_HOME, timeout=45000, wait_until="domcontentloaded")
+            for sel in ("text=登录", "text=登录/注册"):
+                try:
+                    page.locator(sel).first.click(timeout=4000)
+                    break
+                except Exception:  # noqa: BLE001 - 选择器随页面版本变，找不到就跳过
+                    continue
+            src = page.evaluate(_GRAB_QR_JS)
+            if not src:
+                raise RuntimeError("没能在页面上找到登录二维码")
+            match = re.search(r"uuid=([0-9a-f]+)", src)
+            if not match:
+                raise RuntimeError("二维码地址里没有 uuid")
+            uuid = match.group(1)
+            resp = page.request.get(src)
+            if resp.status != 200:
+                raise RuntimeError(f"下载二维码失败 HTTP {resp.status}")
+            session.qr_image = resp.body()
+            # 二维码到手就把等待方放行：调用方要立刻把图发给用户，
+            # 不能等整个扫码流程（最长 3 分钟）结束才返回。
+            ready.set()
+
+            # ── 轮询扫码 ──
+            deadline = time.time() + timeout
+            while time.time() < deadline:
+                if session._cancel.is_set():
+                    session.status = "expired"
+                    session.message = "已取消"
+                    return
+                try:
+                    state = page.evaluate(_POLL_JS, uuid)
+                except Exception as exc:  # noqa: BLE001
+                    # 扫码后页面常常会自动跳转（登录成功会重定向），
+                    # 此时 evaluate 会报 "Execution context was destroyed"。
+                    # 这其实**是好消息**：说明登录动作已经发生。
+                    msg = str(exc)
+                    if "Execution context was destroyed" in msg or "navigation" in msg.lower():
+                        logger.info("[OverwatchStats] 检测到页面跳转，判断为已登录，进入取 token 阶段")
+                        break
+                    logger.debug(f"[OverwatchStats] 轮询异常，继续等待: {exc}")
+                    time.sleep(2)
+                    continue
+                code = str(state.get("retCode") or "")
+                if code == _ST_OK:
+                    break
+                if code in _ST_DEAD:
+                    session.status = "expired"
+                    session.message = "二维码已失效，请重新发送 ow扫码"
+                    return
+                if code in _ST_SCANNED and session.status == "waiting":
+                    # 中间态：手机已扫，等用户在大神 App 里点确认
+                    session.status = "scanned"
+                    session.message = "已扫码，请在手机上确认登录"
+                    logger.info("[OverwatchStats] 检测到二维码已被扫描，等待手机端确认")
+                if code not in _ST_WAITING:
+                    # TIMEOUT / ERR 多为网络抖动或页面被跳走，继续等而不是判死
+                    logger.debug(f"[OverwatchStats] 扫码状态异常，继续等待: {state}")
+                time.sleep(2)
+            else:
+                session.status = "expired"
+                session.message = "等待扫码超时，请重新发送 ow扫码"
+                return
+
+            # ── 扫码确认完成：进入换 token 阶段 ──
+            session.status = "processing"
+            session.message = "已确认，正在换取 token…"
+            # 等登录态写入 cookie（GOD_UUID），否则 GL-Uid 为空会被判签名无效。
+            #
+            # 关键：确认扫码后**不要立刻跳转**。页面此时还在做「用扫码结果换会话」
+            # 的请求，马上 goto 会把这次请求打断，GOD_UUID 就永远写不进来。
+            # 所以先在原页面等，等不到再重新加载页面（加载后有 cookie 也能续上）。
+            login_state = {"ok": False, "uid": ""}
+            try:
+                page.wait_for_timeout(2000)
+                login_state = page.evaluate(_WAIT_LOGIN_JS)
+            except Exception as exc:  # noqa: BLE001 - 原页等不到就靠下面重载
+                logger.debug(f"[OverwatchStats] 在原页面等待登录态失败: {exc}")
+            if login_state.get("ok"):
+                logger.info("[OverwatchStats] 登录态已就绪（GOD_UUID 已写入）")
+            else:
+                for attempt in range(3):
+                    try:
+                        page.goto(DS_HOME, timeout=45000, wait_until="domcontentloaded")
+                        login_state = page.evaluate(_WAIT_LOGIN_JS)
+                    except Exception as exc:  # noqa: BLE001 - 重试下一轮
+                        logger.debug(f"[OverwatchStats] 等待登录态失败（第 {attempt + 1} 次）: {exc}")
+                        login_state = {"ok": False, "uid": ""}
+                    if login_state.get("ok"):
+                        logger.info(f"[OverwatchStats] 重新加载后登录态就绪（第 {attempt + 1} 次）")
+                        break
+                    logger.info(f"[OverwatchStats] 登录态尚未就绪（第 {attempt + 1} 次），稍后重试")
+                    page.wait_for_timeout(2000)
+            if login_state.get("ok"):
+                logger.info("[OverwatchStats] 登录态已就绪（GOD_UUID 已写入）")
+            else:
+                logger.warning("[OverwatchStats] 登录态未就绪：GOD_UUID 为空，取 token 很可能失败")
+
+            # ── 识别 role_id 并换 token（与密码登录共用同一段逻辑）──
+            session.message = "正在换取 token…"
+            result = resolve_and_fetch_token(page, role_id)
+            token = str(result.get("token") or "")
+            confirmed_id = int(result.get("role_id") or 0)
+            last_raw = str(result.get("error") or "")
+
+            if not token:
+                best = confirmed_id or 0
+                session.role_id = best
+                # role_id 的落库放在 async 侧（写数据库要走事件循环，线程里不能直接写）
+                session.status = "failed"
+                if "NOT_LOGGED_IN" in last_raw:
+                    session.message = (
+                        "扫码确认了，但登录态没建立起来（缺少 GOD_UUID）。\n"
+                        "请确认在大神 App 里真的点了「确认登录」，然后重发 ow扫码。"
+                    )
+                elif "签名无效" in last_raw or '"code":825' in last_raw:
+                    session.message = (
+                        f"已识别到 role_id={best or '（未知）'}，但大神接口拒绝网页端签名（code 825）。\n"
+                        "token 需要在**大神 App** 里取一次，再发「ow登录」按页面提示补进来。"
+                    )
+                else:
+                    session.message = (
+                        f"扫码成功，但换 token 失败。\n上游返回：{last_raw[:120] or '（无响应）'}\n"
+                        "可重发 ow扫码 再试一次；持续失败请查看 GsCore 日志"
+                    )
+                return
+
+            session.ds_token = token
+            session.role_id = confirmed_id
+            session.status = "done"
+            session.message = "登录成功"
+        except BaseException as exc:  # noqa: BLE001 - 线程内必须兜住所有异常
+            if isinstance(exc, LoginUnavailable):
+                error.append(exc)
+            else:
+                logger.warning(f"[OverwatchStats] 扫码登录失败: {exc}")
+                session.status = "failed"
+                session.message = f"扫码登录失败：{exc}"
+        finally:
+            try:
+                context.close()
+            except Exception:  # noqa: BLE001 - 关闭失败不影响结果
+                pass
+
+
 # ── HTTP 路由（网页内扫码）────────────────────────────────────────
 # 让用户直接在插件页面里看到二维码，不用回群里发指令。
 
@@ -676,6 +754,21 @@ from fastapi.responses import JSONResponse  # noqa: E402
 from gsuid_core.web_app import app  # noqa: E402
 
 _web_sessions: dict[str, QrSession] = {}
+
+# 同一链接每分钟最多起 3 次扫码：每次都会拉起一个 Chromium，不限速就能被打爆内存。
+_QR_LIMITER = RateLimiter(limit=3, window=60.0, max_failures=0)
+
+# 会话表上限：每个会话攥着一个浏览器线程 + 二维码图片字节。
+MAX_SESSIONS = 32
+
+
+def _prune() -> None:
+    prune_sessions(_web_sessions, ttl=QR_TTL * 2, maxsize=MAX_SESSIONS, keep_finished=True)
+
+
+def start_allowed(key: str) -> tuple[bool, str]:
+    """扫码入口频控（与「ow登录」发链接共用同一份计数）。"""
+    return _QR_LIMITER.allow(key)
 
 
 def _invalidate_link(auth: str) -> None:
@@ -703,14 +796,20 @@ async def ow_qr_web_start(request: Request) -> JSONResponse:
     if login_session is None:
         return JSONResponse({"ok": False, "message": "链接已失效，请重新发送 ow登录"}, status_code=410)
 
+    allowed, why = _QR_LIMITER.allow(auth or login_session.user_id)
+    if not allowed:
+        return JSONResponse({"ok": False, "message": why}, status_code=429)
+    _prune()
     old = _web_sessions.get(auth)
     if old is not None and not old.finished:
         old.cancel()
     try:
         # 会话必须带上真实 user_id / bot_id：凭据要落到「谁的」名下，不能用链接 token 顶替
-        session = await __import__("asyncio").to_thread(
+        session = await asyncio.to_thread(
             lambda: start(login_session.user_id, 0, bot_id=login_session.bot_id)
         )
+    except BrowserBusy as exc:
+        return JSONResponse({"ok": False, "message": str(exc)}, status_code=429)
     except LoginUnavailable as exc:
         return JSONResponse({"ok": False, "message": str(exc)}, status_code=503)
     except Exception as exc:  # noqa: BLE001 - 浏览器异常要给出可读原因
@@ -731,21 +830,26 @@ async def ow_qr_web_status(auth: str = "") -> JSONResponse:
     """查询网页扫码进度；成功后写进**发起人自己**的凭据。"""
     from .. import pool
 
+    _prune()
     session = _web_sessions.get(auth)
     if session is None:
         return JSONResponse({"ok": False, "message": "没有进行中的扫码"}, status_code=404)
     body = {"ok": True, **session.snapshot()}
     if session.role_id > 0 and not session.saved:
-        note = "扫码登录" if session.ds_token else "扫码识别 role_id，待补 token"
+        has_token = bool(session.ds_token)
+        note = "扫码登录" if has_token else "扫码识别 role_id，待补 token"
         try:
             outcome = await pool.persist_login(
                 session.user_id, session.bot_id, session.role_id, session.ds_token, note=note
             )
             session.saved = True
+            # 已落库就把内存里的凭据与二维码字节清掉：页面后续轮询只需要状态文案
+            session.ds_token = ""
+            session.qr_image = b""
             body["saved"] = True
             body["added"] = outcome.created
             body["bnet_id"] = outcome.bnet_id
-            if session.ds_token:
+            if has_token:
                 _invalidate_link(auth)
         except Exception as exc:  # noqa: BLE001 - 写库失败要告诉页面
             logger.error(f"[OverwatchStats] 网页扫码结果写入数据库失败: {exc}")

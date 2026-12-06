@@ -32,9 +32,19 @@ from gsuid_core.logger import logger
 from gsuid_core.web_app import app
 
 from .. import config as cfg
+from .guard import RateLimiter, drop_user_sessions, prune_sessions
 
 # 登录会话：token → 会话。进程内内存即可，重启后链接失效属于预期。
 _sessions: dict[str, "LoginSession"] = {}
+
+# 会话表上限：每个 token 都对应一次「可以换到凭据」的机会，不设上限就是内存泄漏。
+MAX_SESSIONS = 128
+
+# 发起登录的频控：同一用户/同一 IP 每分钟最多 3 次，避免被反复点出浏览器进程。
+_START_LIMITER = RateLimiter(limit=3, window=60.0, max_failures=0)
+
+# 提交凭据的频控：同一链接每分钟最多 5 次，连续 10 次失败锁 10 分钟
+_SUBMIT_LIMITER = RateLimiter(limit=5, window=60.0, max_failures=10, block=600.0)
 
 
 def _ttl() -> float:
@@ -58,8 +68,8 @@ class LoginSession:
 
 
 def _purge() -> None:
-    for key in [k for k, v in _sessions.items() if v.expired or v.done]:
-        _sessions.pop(key, None)
+    """按 TTL 与容量清理会话表；已完成的会话留到 TTL 到期（页面还要读最后一次状态）。"""
+    prune_sessions(_sessions, ttl=_ttl() * 2, maxsize=MAX_SESSIONS, keep_finished=True)
 
 
 def create_session(user_id: str, bot_id: str = "") -> str:
@@ -67,11 +77,41 @@ def create_session(user_id: str, bot_id: str = "") -> str:
 
     ``bot_id`` 一并记下：凭据要按 ``(user_id, bot_id)`` 落到数据库，
     光有 user_id 在同一个 QQ 号挂多个 bot 时会串。
+
+    同一个人重复发「ow登录」时，旧 token 立即作废——否则每个旧链接都是一个
+    还能换凭据的入口，等于凭据链接越攒越多。
     """
     _purge()
+    drop_user_sessions(_sessions, str(user_id))
+    _cancel_browser_sessions(str(user_id))
     token = secrets.token_urlsafe(24)
     _sessions[token] = LoginSession(user_id=user_id, bot_id=str(bot_id))
     return token
+
+
+def _cancel_browser_sessions(user_id: str) -> None:
+    """作废旧链接时，连它拉起来的浏览器会话一起取消。
+
+    否则旧链接虽然换不到凭据，后台 Chromium 还会继续跑满 3 分钟。
+    延迟 import：pwd_login / qr_login 反过来依赖本模块。
+    """
+    from .pwd_login import _sessions as pwd_sessions
+    from .qr_login import _web_sessions as qr_sessions
+
+    for store in (pwd_sessions, qr_sessions):
+        for key in [k for k, v in store.items() if str(getattr(v, "user_id", "")) == user_id]:
+            session = store.pop(key)
+            cancel = getattr(session, "cancel", None)
+            if callable(cancel):
+                try:
+                    cancel()
+                except Exception:  # noqa: BLE001 - 取消失败不影响新链接
+                    pass
+
+
+def start_allowed(key: str) -> tuple[bool, str]:
+    """登录入口频控（发链接 / 起浏览器共用同一份计数）。"""
+    return _START_LIMITER.allow(key)
 
 
 def _session_or_none(token: str) -> LoginSession | None:
@@ -345,7 +385,7 @@ _LOGIN_HTML = """<!doctype html>
     </div>
   </div>
 
-  <div class="card step">
+  <div class="card step" id="pwd-card" hidden>
     <div class="num">3</div>
     <div style="flex:1">
       <strong>方式三 · 手机号 + 密码（插件代你登录）</strong>
@@ -506,6 +546,10 @@ document.getElementById('qr-go').addEventListener('click', async () => {
 });
 
 // ── 方式三：密码登录 ──
+// 默认不提供：只有管理员在配置里打开「网页代填密码登录」、且本页是 https 时才显示。
+fetch('/api/overwatchstats/login/capabilities').then(r => r.json()).then(j => {
+  if (j && j.pwd_login) document.getElementById('pwd-card').hidden = false;
+}).catch(() => {});
 const pwdOut = (t, cls) => {
   const el = document.getElementById('pwd-out');
   el.textContent = t;
@@ -627,23 +671,15 @@ document.getElementById('submit').addEventListener('click', async () => {
 
 def build_login_url(base: str, token: str) -> str:
     """拼登录链接（统一在这里拼，避免各处各写一份）。"""
-    return f"{base.rstrip('/')}/overwatchstats/login/{token}"
+    return f"{base.rstrip('/')}/api/overwatchstats/login/{token}"
 
 
-@app.get("/overwatchstats/login/{auth_token}")
-async def ow_login_page(auth_token: str) -> HTMLResponse:
-    """登录页。token 无效/过期时给一句明确提示，而不是 404 空白页。"""
-    if _session_or_none(auth_token) is None:
-        return HTMLResponse(
-            "<h3>链接已失效</h3><p>请在群里重新发送「ow登录」获取新链接。</p>",
-            status_code=410,
-        )
-    script = CONSOLE_SCRIPT
-    html = (
-        _LOGIN_HTML.replace("__AUTH__", json.dumps(auth_token))
-        .replace("__SCRIPT__", script.replace("&", "&amp;").replace("<", "&lt;"))
-    )
-    return HTMLResponse(html)
+@app.get("/api/overwatchstats/login/capabilities")
+async def ow_login_capabilities() -> JSONResponse:
+    """登录页可用能力：前端据此决定要不要显示「代填密码」卡片。"""
+    from .pwd_login import pwd_login_denied_reason
+
+    return JSONResponse({"pwd_login": not pwd_login_denied_reason()})
 
 
 @app.get("/api/overwatchstats/login/status")
@@ -671,6 +707,9 @@ async def ow_login_submit(request: Request) -> JSONResponse:
     except ValueError:
         return JSONResponse({"ok": False, "message": "请求体不是合法 JSON"}, status_code=400)
     auth = str(payload.get("auth") or "")
+    allowed, why = _SUBMIT_LIMITER.allow(auth or "anonymous")
+    if not allowed:
+        return JSONResponse({"ok": False, "message": why}, status_code=429)
     session = _session_or_none(auth)
     if session is None:
         return JSONResponse({"ok": False, "message": "链接已失效，请在群里重新发送「ow登录」"}, status_code=410)
@@ -680,6 +719,7 @@ async def ow_login_submit(request: Request) -> JSONResponse:
         return JSONResponse({"ok": False, "message": "role_id 必须是数字"}, status_code=400)
     token = str(payload.get("token") or "").strip()
     if role_id <= 0 or not token:
+        _SUBMIT_LIMITER.fail(auth)
         return JSONResponse({"ok": False, "message": "role_id 与 token 都不能为空"}, status_code=400)
 
     from .. import pool
@@ -689,6 +729,7 @@ async def ow_login_submit(request: Request) -> JSONResponse:
     except Exception as exc:  # noqa: BLE001 - 写库失败要明确回给页面
         logger.error(f"[OverwatchStats] 网页登录写数据库失败: {exc}")
         return JSONResponse({"ok": False, "message": f"写入数据库失败: {exc}"}, status_code=500)
+    _SUBMIT_LIMITER.reset(auth)
     session.done = True
     session.message = f"role_id {role_id}"
     # 不记录 token 本身
@@ -699,6 +740,38 @@ async def ow_login_submit(request: Request) -> JSONResponse:
     return JSONResponse({"ok": True, "role_id": role_id, "added": outcome.created, "bnet_id": outcome.bnet_id})
 
 
+# ⚠️ 这条**动态**路由必须放在最后注册：Starlette 按注册顺序匹配，
+# 放在 /login/status、/login/capabilities 之前会把它们一起吞掉
+# （页面请求状态拿到的是 HTML 登录页，前端永远显示「等待中」）。
+@app.get("/api/overwatchstats/login/{auth_token}")
+async def ow_login_page(auth_token: str) -> HTMLResponse:
+    """登录页。token 无效/过期时给一句明确提示，而不是 404 空白页。"""
+    if _session_or_none(auth_token) is None:
+        return HTMLResponse(
+            "<h3>链接已失效</h3><p>请重新发送「ow登录」获取新链接。</p>",
+            status_code=410,
+        )
+    script = CONSOLE_SCRIPT
+    html = (
+        _LOGIN_HTML.replace("__AUTH__", json.dumps(auth_token))
+        .replace("__SCRIPT__", script.replace("&", "&amp;").replace("<", "&lt;"))
+    )
+    # 用「登录页地址」判断协议，而不是 request.url.scheme：
+    # 反代后面 request 看到的常是 http，配了 https 域名才是真实情况。
+    if not str(cfg.get_config("login_url") or "").strip().lower().startswith("https://"):
+        # 页面上提交的 role_id / token 是凭据：明文 http 会被链路上任何人看到。
+        # 不阻止（内网自用是常见场景），但必须在页面最显眼处说清楚。
+        warn = (
+            '<div style="background:#ffe9e9;color:#a61b1b;border:1px solid #f3b5b5;'
+            'border-radius:8px;padding:12px 14px;margin-bottom:14px;font-size:14px">'
+            "⚠️ 当前页面是 <b>http</b> 明文连接。提交的 role_id / token 会以明文经过网络，"
+            "请只在可信内网使用；能配 HTTPS 时把「登录页地址」配成 https://"
+            "</div>"
+        )
+        html = html.replace("<body>", "<body>" + warn, 1)
+    return HTMLResponse(html)
+
+
 def register_login_routes() -> None:
     """路由在模块 import 时已通过 ``@app`` 装饰器注册，这里只做日志。"""
-    logger.info("[OverwatchStats] 网页登录路由已就绪：/overwatchstats/login/{token}")
+    logger.info("[OverwatchStats] 网页登录路由已就绪：/api/overwatchstats/login/{token}")

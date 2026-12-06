@@ -19,7 +19,10 @@ from ..args import tokenize
 from ..reply import send_file, send_image, send_text
 from ..web.login import CONSOLE_SCRIPT, build_login_url, create_session
 
-sv_ow_login = SV("ow登录", priority=5)
+# area="DIRECT"：登录链接里带着一次性 auth_token，发到群里等于把它广播出去——
+# 同群任何人都能点开并把**自己的**角色绑到发起人名下（或反过来）。
+# 只在私聊可用，群里发会被框架拦掉。
+sv_ow_login = SV("ow登录", priority=5, area="DIRECT")
 
 
 def local_ip(fallback: str = "127.0.0.1") -> str:
@@ -121,7 +124,11 @@ def build_login_hint(url: str, ttl_min: int, qr_sent: bool = False, configured: 
     lines = [
         "🔑 大神账号登录",
         "",
-        "① 推荐：群里发「ow扫码」，用大神 App 扫码确认",
+        "⚠️ 登录成功后，这个网易大神账号的凭据会存进本实例的**共享账号池**，"
+        "用于本群/本实例的赛季与战绩查询（其他人查询时可能轮换使用同一批账号）。"
+        "不愿意共享请不要登录。",
+        "",
+        "① 推荐：发「ow扫码」（仅私聊），用大神 App 扫码确认",
         "",
         f"② 扫码走不通时，打开登录页（{ttl_min} 分钟内有效）：",
         link_line,
@@ -147,6 +154,17 @@ async def ow_login(bot: Bot, ev: Event):
             await _send_script(bot, ev)
             return
         await _submit_credential(bot, ev, ev.text)
+        return
+
+    from ..web.login import start_allowed
+
+    # SV 的 area="DIRECT" 已经拦了群聊，这里再兜一层（AI 桥接直接调函数，不过 area）
+    if ev.group_id:
+        await send_text(bot, ev, "❌ 登录链接等同于登录凭据，请私聊发「ow登录」")
+        return
+    allowed, why = start_allowed(f"cmd:{ev.user_id}")
+    if not allowed:
+        await send_text(bot, ev, f"⚠️ {why}")
         return
 
     token = create_session(str(ev.user_id), str(ev.bot_id))
@@ -242,5 +260,5 @@ async def _submit_credential(bot: Bot, ev: Event, text: str) -> None:
         return
 
     where = f"已挂到账号【{outcome.bnet_id}】" if outcome.paired else "还没绑战网，发「ow绑定 昵称#12345」补上"
-    logger.info(f"[OverwatchStats] 聊天补凭据成功: role_id={role_id} 新增={outcome.created}")
+    logger.info(f"[OverwatchStats] 聊天补凭据成功，新增={outcome.created}")
     await send_text(bot, ev, f"✅ 已记下 role_id {role_id}，{where}")

@@ -16,7 +16,9 @@ from .. import pool
 from ..reply import send_image, send_text
 from ..web import qr_login
 
-sv_ow_qr = SV("ow扫码", priority=5)
+# area="DIRECT"：扫码会把二维码图发给发起人并绑定他的账号，群里发等于让大家
+# 一起看、还可能被他人抢先扫码，只在私聊可用。
+sv_ow_qr = SV("ow扫码", priority=5, area="DIRECT")
 
 # 会话登记：用户键 → 会话。同一用户重复发起时先取消旧的。
 _sessions: dict[str, qr_login.QrSession] = {}
@@ -179,7 +181,15 @@ async def ow_qr_login(bot: Bot, ev: Event):
     role_id 完全不用填：扫码登录后浏览器已处于登录态，插件会在大神页面
     上下文里自动识别（充值中心接口 → 本地缓存兜底）。
     """
+    # SV 的 area="DIRECT" 只拦指令；AI 工具是直接调函数的，这里再兜一层。
+    if ev.group_id:
+        await send_text(bot, ev, "❌ 扫码登录请在私聊里发「ow扫码」：二维码等同于登录凭据，不能发在群里")
+        return
     key = _key(ev)
+    allowed, why = qr_login.start_allowed(f"cmd:{ev.user_id}")
+    if not allowed:
+        await send_text(bot, ev, f"⚠️ {why}")
+        return
     # 同一用户重复发起：取消上一次
     old = _sessions.get(key)
     if old is not None and not old.finished:
@@ -205,7 +215,9 @@ async def ow_qr_login(bot: Bot, ev: Event):
     await send_text(
         bot,
         ev,
-        "用网易大神 App 扫码登录",
+        "用网易大神 App 扫码登录。\n"
+        "⚠️ 登录成功后该账号凭据会进入本实例的共享账号池，供本实例查询轮换使用；"
+        "不愿意共享请不要扫码。",
     )
     task = asyncio.create_task(_watch(bot, ev, session))
     _watchers[key] = task
