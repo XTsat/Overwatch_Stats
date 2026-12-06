@@ -29,6 +29,7 @@ from .const import (
     DEFAULT_BACKEND_HOST,
     DEFAULT_BACKEND_PORT,
     DEFAULT_BACKEND_REPO,
+    DEFAULT_BACKEND_REPO_REF,
     PLUGIN_NAME,
 )
 
@@ -76,9 +77,10 @@ CONFIG_DEFAULT = {
     ),
     "backend_repo_ref": GsStrConfig(
         "后端代码版本",
-        "要锁定的 tag / commit（推荐填 commit）。留空则跟随上游默认分支，"
-        "上游被篡改时会把有问题的代码装进本机；部署时填了就用它，更新时切到它",
-        "",
+        "要固定的 tag / commit。默认固定到插件发布时核对过的上游 commit，"
+        "上游后续的提交不会自动装进来；`ow后端 更新` 发现上游有新版本时会提示新 commit，"
+        "把它填进来再更新即会切换。留空则跟随上游默认分支（不推荐）",
+        DEFAULT_BACKEND_REPO_REF,
     ),
     "auto_install_backend": GsBoolConfig(
         "按需自动安装后端",

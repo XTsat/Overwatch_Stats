@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -18,6 +19,9 @@ from gsuid_core.logger import logger
 
 from ..const import DEFAULT_BACKEND_REPO
 from . import config_writer, git_ops, process_runner, uninstaller, venv_ops
+
+# 长得像 commit 的值（7~40 位十六进制）：用来决定要不要先解析成 commit 再比版本
+_COMMIT_LIKE = re.compile(r"^[0-9a-f]{7,40}$")
 
 # 部署状态常量
 STATE_IDLE = "idle"                # 未部署
@@ -429,6 +433,32 @@ class DeployManager:
     # 状态查询
     # ------------------------------------------------------------------ #
 
+    async def upstream_hint(self, pinned: str = "") -> str:
+        """上游是否比当前固定的版本更新；不更新或查不到时返回空串。
+
+        Args:
+            pinned: 本次实际生效的版本（commit / tag）。空串表示跟随默认分支，
+                此时没有「比它更新」的概念，只提示现在没锁版本。
+        """
+        if not pinned:
+            return "⚠️ 未固定后端版本，跟随上游默认分支，上游改动会直接生效"
+        head = await git_ops.remote_head(self.repo_url)
+        if not head:
+            return ""
+        current = pinned
+        if not _COMMIT_LIKE.match(pinned):
+            # 填的是 tag / 分支：先把它解析成 commit 再比，否则永远判成「有新版本」
+            resolved = await git_ops.remote_head(self.repo_url, pinned)
+            if not resolved:
+                return ""
+            current = resolved
+        if head[: len(current)] != current[: len(head)]:
+            return (
+                f"ℹ️ 上游已有新版本 {head[:7]}（当前固定 {pinned[:12]}）。"
+                f"想升级就把「后端代码版本」改成 {head[:7]} 再执行 ow后端 更新"
+            )
+        return ""
+
     async def get_status(self) -> DeployStatus:
         """获取当前部署状态快照。"""
         await self.refresh_accounts()
@@ -636,7 +666,10 @@ class DeployManager:
                 self._last_deploy_time = time.time()
                 self._set_state(STATE_RUNNING)
                 logs.append(f"[完成] 部署成功，后端服务已就绪: http://{self.backend_host}:{self.backend_port}")
-                return DeployResult(True, msg, logs, time.time() - start_time)
+                hint = await self.upstream_hint(self.repo_ref)
+                if hint:
+                    logs.append(f"[版本] {hint}")
+                return DeployResult(True, (msg + ("\n" + hint if hint else "")), logs, time.time() - start_time)
 
             except Exception as e:
                 err = f"部署过程中发生未预期异常: {e}"
@@ -712,15 +745,25 @@ class DeployManager:
                     await self._runner.stop()
                     logs.append("[1/5] 已停止")
 
-                # 2. git pull
-                logs.append("[2/5] 拉取最新代码...")
-                ok, msg = await git_ops.pull(self._backend_dir)
-                if not ok:
-                    logs.append(f"[2/5] git pull 失败: {msg}，尝试强制重置...")
-                    ok, msg = await git_ops.fetch_and_reset(self._backend_dir)
+                # 2. 切到目标版本
+                if self.repo_ref:
+                    # 固定版本时**不能** pull：一是 detached HEAD 上 pull 本身会失败，
+                    # 二是 pull 会把上游最新代码直接装进来，等于版本锁定形同虚设。
+                    # 配置里改了版本才会真的换版本，否则就是重装同一条 commit。
+                    logs.append(f"[2/5] 固定版本 {self.repo_ref}，切换到该版本（不跟随上游）...")
+                    ok, msg = await git_ops.checkout_ref(self._backend_dir, self.repo_ref)
                     if not ok:
                         self._set_state(STATE_FAILED, msg)
-                        return DeployResult(False, f"代码更新失败: {msg}", logs, time.time() - start_time)
+                        return DeployResult(False, f"切换后端版本失败: {msg}", logs, time.time() - start_time)
+                else:
+                    logs.append("[2/5] 拉取最新代码...")
+                    ok, msg = await git_ops.pull(self._backend_dir)
+                    if not ok:
+                        logs.append(f"[2/5] git pull 失败: {msg}，尝试强制重置...")
+                        ok, msg = await git_ops.fetch_and_reset(self._backend_dir)
+                        if not ok:
+                            self._set_state(STATE_FAILED, msg)
+                            return DeployResult(False, f"代码更新失败: {msg}", logs, time.time() - start_time)
                 logs.append(f"[2/5] {msg}")
 
                 self._git_commit = await git_ops.get_commit_hash(self._backend_dir)
@@ -767,7 +810,10 @@ class DeployManager:
                 self._last_deploy_time = time.time()
                 self._set_state(STATE_RUNNING)
                 logs.append(f"[完成] 更新成功，commit={self._git_commit}")
-                return DeployResult(True, msg, logs, time.time() - start_time)
+                hint = await self.upstream_hint(self.repo_ref)
+                if hint:
+                    logs.append(f"[版本] {hint}")
+                return DeployResult(True, (msg + ("\n" + hint if hint else "")), logs, time.time() - start_time)
 
             except Exception as e:
                 err = f"更新过程中发生未预期异常: {e}"

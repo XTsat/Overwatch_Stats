@@ -182,8 +182,20 @@ def _clone_args(url: str, target: Path, ref: str) -> list[str]:
 
 
 async def _checkout_commit(target: Path, ref: str) -> tuple[bool, str]:
-    """把工作区切到指定提交（--depth 1 克隆拿不到任意历史时按需补取）。"""
+    """把工作区切到指定提交。
+
+    浅克隆拿不到历史，需要按 hash 补取。不同服务端对「浅取任意 commit」的放行
+    不一样，所以分三级降级：浅取 → 完整取 → 补全浅克隆后再取。
+    任何一级成功即可，全部失败才报错。
+    """
     rc, _, stderr = await _run_git(["fetch", "--depth", "1", "origin", ref], cwd=target, timeout=300.0)
+    if rc != 0:
+        logger.debug(f"[OverwatchStats][部署] 浅取提交 {ref} 失败，改为完整取: {stderr[:120]}")
+        rc, _, stderr = await _run_git(["fetch", "origin", ref], cwd=target, timeout=600.0)
+    if rc != 0:
+        logger.debug(f"[OverwatchStats][部署] 完整取提交 {ref} 失败，尝试补全浅克隆: {stderr[:120]}")
+        await _run_git(["fetch", "--unshallow", "origin"], cwd=target, timeout=900.0)
+        rc, _, stderr = await _run_git(["fetch", "origin", ref], cwd=target, timeout=600.0)
     if rc != 0:
         return False, f"拉取指定提交 {ref} 失败: {stderr[:200]}"
     rc, _, stderr = await _run_git(["checkout", "--detach", "FETCH_HEAD"], cwd=target, timeout=120.0)
@@ -349,6 +361,21 @@ async def is_inside_repo(repo_dir: str | Path) -> bool:
     """判断目录是否是一个 git 仓库。"""
     rc, _, _ = await _run_git(["rev-parse", "--is-inside-work-tree"], cwd=repo_dir, timeout=10.0)
     return rc == 0
+
+
+async def remote_head(repo_url: str, ref: str = "main") -> str:
+    """读取上游某个 ref 当前指向的 commit（完整 hash）；查不到返回空串。
+
+    只用来「提示有没有新版本」，不参与安装决策，所以失败一律当「不知道」处理。
+    """
+    url = sanitize_repo_url(repo_url)
+    if url is None:
+        return ""
+    rc, stdout, _ = await _run_git(["ls-remote", url, ref], timeout=30.0)
+    if rc != 0 or not stdout.strip():
+        return ""
+    head = stdout.split()[0].strip()
+    return head if _COMMIT_RE.match(head) else ""
 
 
 async def get_remote_url(repo_dir: str | Path) -> str:

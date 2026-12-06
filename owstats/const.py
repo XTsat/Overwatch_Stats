@@ -38,6 +38,15 @@ DEFAULT_BACKEND_PORT = 18081
 # 上游后端仓库
 DEFAULT_BACKEND_REPO = "https://github.com/AddOneSecondL/Overstats.git"
 
+# 默认固定的上游版本（commit）。
+#
+# 部署会克隆第三方仓库 + pip install + 起进程，等于在本机执行远端代码；
+# 不固定版本时，上游默认分支被改动（或仓库被接管）就会直接把新代码装进来。
+# 所以默认锁在发布这个插件版本时核对过的 commit 上：
+#   main @ 2026-12-07（overstats-qr / guess-packs-2026.10.19 之后）
+# 想升级就改配置项「后端代码版本」；`ow后端 更新` 发现上游有新提交时会提示新 commit。
+DEFAULT_BACKEND_REPO_REF = "311259f56bf5a0d0e81a29ca109daa6422249fbb"
+
 # 请求后端时的默认超时（秒）：出图接口普遍偏慢
 DEFAULT_TIMEOUT = 600
 

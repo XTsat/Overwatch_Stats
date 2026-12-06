@@ -125,6 +125,7 @@ async def _do_status(bot: Bot, ev: Event) -> None:
         f"• 进程：{'运行中' if status.process_alive else '未运行'}"
         + (f"（pid {status.process_pid}）" if status.process_pid else ""),
         f"• 后端版本：{status.git_commit}（插件 v{OverwatchStatsVersion}）",
+        f"• 固定版本：{manager.repo_ref or '未固定（跟随上游默认分支，不推荐）'}",
         f"• 大神账号：{_dashen_line(stats)}",
         f"• 战网绑定：{_bnet_line(stats)}",
     ]
