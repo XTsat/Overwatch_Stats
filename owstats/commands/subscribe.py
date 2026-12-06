@@ -10,7 +10,6 @@ import asyncio
 
 from gsuid_core.aps import scheduler
 from gsuid_core.bot import Bot
-from gsuid_core.gss import gss
 from gsuid_core.logger import logger
 from gsuid_core.models import Event
 from gsuid_core.segment import MessageSegment
@@ -61,6 +60,7 @@ def _push_hour() -> int:
     name="OverwatchStats 今日战绩推送",
     max_instances=1,
     coalesce=True,
+    replace_existing=True,
 )
 async def push_daily() -> None:
     """按订阅表逐个推送；单条失败不影响其它目标。"""
@@ -84,18 +84,11 @@ async def push_daily() -> None:
             logger.debug(f"[OverwatchStats] 定时推送跳过 {bnet}: {error}")
             continue
         target_id = str(getattr(sub, "group_id", "") or getattr(sub, "user_id", "") or "")
-        user_type = "group" if getattr(sub, "group_id", None) else "direct"
-        bot_id = str(getattr(sub, "bot_id", "") or "")
         try:
-            for active_bot in gss.active_bot.values():
-                await active_bot.target_send(
-                    MessageSegment.image(image),
-                    user_type,
-                    target_id,
-                    bot_id,
-                    str(getattr(sub, "bot_self_id", "") or ""),
-                    "",
-                )
+            # 必须走框架原生的 Subscribe.send：它自己按 WS_BOT_ID / bot_id 解析
+            # 「这条订阅归哪条连接」，找不到就放弃。不能硬遍历 gss.active_bot.values()，
+            # 那会在 OneBot + QQ 官方 + Discord 同时在线时把同一张图重复群发一遍。
+            await sub.send(MessageSegment.image(image))
         except Exception as exc:  # noqa: BLE001 - 单个目标失败继续下一个
             logger.warning(f"[OverwatchStats] 推送发送失败 {target_id}: {exc}")
             continue

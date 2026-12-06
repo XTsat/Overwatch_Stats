@@ -166,7 +166,12 @@ CONFIG_DEFAULT = {
 
     # ── 订阅推送 ──────────────────────────────────────────────
     "subscribe_enabled": GsBoolConfig("启用定时推送", "关闭后 ow订阅 仍可登记，但不会真的推送", False),
-    "subscribe_hour": GsIntConfig("推送时间（点）", "每天几点推送，0-23", 21, max_value=23),
+    "subscribe_hour": GsIntConfig(
+        "推送时间（点）",
+        "每天几点推送，0-23。改完需要重载插件（Core 重载或重启）才会重新生效，调度任务在加载时注册",
+        21,
+        max_value=23,
+    ),
 
     # ── 维护 ──────────────────────────────────────────────────
     "maintenance_lock": GsBoolConfig("维护模式", "开启后普通用户查询直接返回维护提示，管理员免拦", False),

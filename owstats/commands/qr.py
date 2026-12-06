@@ -60,12 +60,14 @@ async def _push(text: str, *, ev: Event, ws_bot_id: str = "") -> bool:
     from gsuid_core.gss import gss
     from gsuid_core.segment import MessageSegment
 
+    # 只发回「本次事件所在的那条连接」：绝不能兜底遍历 gss.active_bot.values()，
+    # 多适配器（OneBot + QQ 官方 + Discord…）同时在线时会把同一条提示发给所有连接。
     candidates: list[object] = []
-    if ws_bot_id and ws_bot_id in gss.active_bot:
-        candidates.append(gss.active_bot[ws_bot_id])
-    if ev.bot_id and ev.bot_id in gss.active_bot:
-        candidates.append(gss.active_bot[ev.bot_id])
-    candidates.extend(gss.active_bot.values())
+    for key in (ws_bot_id, str(getattr(ev, "WS_BOT_ID", "") or ""), ev.bot_id):
+        if key and key in gss.active_bot:
+            bot = gss.active_bot[key]
+            if bot not in candidates:
+                candidates.append(bot)
 
     user_type = "group" if ev.group_id else "direct"
     target_id = str(ev.group_id or ev.user_id or "")
