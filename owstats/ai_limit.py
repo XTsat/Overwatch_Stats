@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 from datetime import datetime, timedelta
 
@@ -18,6 +19,13 @@ from . import config as cfg
 from .const import DATA_DIR
 
 LIMIT_FILE = DATA_DIR / "ai_review_usage.json"
+
+# 读-改-写必须串行：多个群同时查会同时 _load → 各自 +1 → 后写的覆盖先写的，
+# 直接击穿「每人每天 N 次」的限制。这里只用进程内锁，跨进程的极端场景不处理。
+_LOCK = threading.Lock()
+
+# 超过这么多条就得清理：只保留「本次周期」与「上一个周期」的键
+MAX_ENTRIES = 2000
 
 
 def _today_key() -> str:
@@ -40,6 +48,15 @@ def _load() -> dict[str, dict[str, int]]:
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def _trim(data: dict[str, dict[str, int]], today: str) -> dict[str, dict[str, int]]:
+    """丢掉上一周期及更早的键，避免文件行数随用户数无限增长。"""
+    kept = {k: v for k, v in data.items() if isinstance(v, dict) and v.get("date") == today}
+    if len(kept) > MAX_ENTRIES:
+        # 极端情况下仍超量：随便保留前 MAX_ENTRIES 条（计数宁可少算，也不能撑爆内存）
+        kept = dict(list(kept.items())[:MAX_ENTRIES])
+    return kept
 
 
 def _save(data: dict[str, dict[str, int]]) -> None:
@@ -71,18 +88,19 @@ def check_and_consume(ev: Event) -> tuple[bool, int, int]:
     if limit <= 0:
         return True, 0, 0
     today = _today_key()
-    data = _load()
     key = _key(ev)
-    entry = data.get(key)
-    if not isinstance(entry, dict) or entry.get("date") != today:
-        entry = {"date": today, "count": 0}
-    used = int(entry.get("count") or 0)
-    if used >= limit:
-        return False, used, limit
-    entry["count"] = used + 1
-    data[key] = entry
-    _save(data)
-    return True, used + 1, limit
+    with _LOCK:
+        data = _trim(_load(), today)
+        entry = data.get(key)
+        if not isinstance(entry, dict) or entry.get("date") != today:
+            entry = {"date": today, "count": 0}
+        used = int(entry.get("count") or 0)
+        if used >= limit:
+            return False, used, limit
+        entry["count"] = used + 1
+        data[key] = entry
+        _save(data)
+        return True, used + 1, limit
 
 
 def peek(ev: Event) -> tuple[int, int]:

@@ -6,6 +6,7 @@ GsCore 的 ``Bot.send`` 支持 str / bytes / ``MessageSegment`` / Path，
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
 
@@ -46,7 +47,9 @@ async def send_image(bot: Bot, ev: Event, data: bytes, at_sender: bool = False) 
         return False
     limit_kb = int(cfg.get_config("max_image_bytes") or 0)
     if limit_kb and len(data) > limit_kb * 1024:
-        compressed = _compress(data)
+        # PIL 压缩是 CPU 密集的同步调用，直接在协程里跑会卡住整个事件循环
+        # （一张大图能占几百毫秒，期间所有群的消息都处理不了）
+        compressed = await asyncio.to_thread(_compress, data)
         if compressed is None:
             await send_text(bot, ev, f"❌ 图片体积过大（{len(data) // 1024} KB），已超过当前上限 {limit_kb} KB")
             return False

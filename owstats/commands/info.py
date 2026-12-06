@@ -28,6 +28,14 @@ Args:
     text: 英雄名，可在后面追一个具体问题，例如 "猎空" 或 "安娜 怎么奶量更高"。
 """,
     timeout=600,
+    background=True,
+    covers=[
+        "守望先锋英雄资料：技能、定位、克制关系",
+    ],
+    aliases=[
+        "守望先锋·百科",
+        "守望先锋·英雄资料",
+    ],
 )
 async def ow_hero_wiki(bot: Bot, ev: Event):
     positional, _fields = extract_keywords(tokenize(ev.text))
@@ -60,6 +68,14 @@ Args:
           例如 "北京 tank"、"广东 输出"。
 """,
     timeout=600,
+    background=True,
+    covers=[
+        "守望先锋省级排行榜（按省份的战力排名）",
+    ],
+    aliases=[
+        "守望先锋·省榜",
+        "守望先锋·省份排行榜",
+    ],
 )
 async def ow_rank_leaderboard(bot: Bot, ev: Event):
     blocked = maintenance_message(ev)
@@ -96,6 +112,14 @@ Args:
           例如 "北京 猎空"、"广东 安娜 开放"。
 """,
     timeout=600,
+    background=True,
+    covers=[
+        "守望先锋绝活（单项英雄专精）榜单",
+    ],
+    aliases=[
+        "守望先锋·绝活榜",
+        "守望先锋·英雄专精榜",
+    ],
 )
 async def ow_hero_leaderboard(bot: Bot, ev: Event):
     blocked = maintenance_message(ev)
@@ -133,6 +157,14 @@ Args:
           也可用 at_user_id 指定其中一个人，另一个照样写在 text 里。
 """,
     timeout=900,
+    background=True,
+    covers=[
+        "两名守望先锋玩家的数据对比图（可指定英雄与赛季）",
+    ],
+    aliases=[
+        "守望先锋·对比",
+        "守望先锋·两个人谁更强",
+    ],
 )
 async def ow_hero_compare(bot: Bot, ev: Event):
     positional, fields = extract_keywords(tokenize(ev.text))
@@ -150,10 +182,12 @@ async def ow_hero_compare(bot: Bot, ev: Event):
         "player2": players[1],
         "mode": fields.get("game_mode") or "competitive",
     }
-    heroes = [t for t in positional if not is_bnet(t)]
+    # 参数里可能混着英雄名和赛季号：纯数字当赛季，其余当英雄，
+    # 否则「ow对比 甲#1 乙#2 15」会把 15 当英雄名发出去。
+    heroes = [t for t in positional if not is_bnet(t) and parse_int(t) is None]
     if heroes:
         payload["hero"] = heroes[0]
-    seasons = [parse_int(t) for t in heroes if parse_int(t) is not None]
+    seasons = [parse_int(t) for t in positional if not is_bnet(t) and parse_int(t) is not None]
     if seasons:
         payload["season"] = seasons[0]
     await render(
@@ -177,6 +211,14 @@ Args:
     text: 无需参数，留空即可。
 """,
     timeout=600,
+    background=True,
+    covers=[
+        "守望先锋今日精选商店内容",
+    ],
+    aliases=[
+        "守望先锋·商店",
+        "守望先锋·今天商店有什么",
+    ],
 )
 async def ow_shop(bot: Bot, ev: Event):
     await render(bot, ev, "/ow-shop/image", {}, progress="正在获取今日精选商店")
@@ -193,13 +235,23 @@ Args:
     text: 无需参数，留空即可。
 """,
     timeout=600,
+    background=True,
+    covers=[
+        "守望先锋当前赛事对阵与赛程",
+    ],
+    aliases=[
+        "守望先锋·赛事",
+        "守望先锋·比赛赛程",
+    ],
 )
 async def ow_esports(bot: Bot, ev: Event):
     await render(bot, ev, "/ow-esports/image", {}, progress="正在获取实时赛事对阵")
 
 
 @sv_ow_info.on_command(
-    "更新",
+    # 「活动」是「ow更新 big」的别名（README 与 ow帮助 都写了 ow活动），
+    # 只注册 "更新" 会让它永远不触发。
+    ("更新", "活动"),
     block=True,
     to_ai="""查询守望先锋补丁说明（更新日志）。
 用户问「这次更新了什么」「新补丁改动」「大版本更新」时调用。
@@ -210,6 +262,15 @@ Args:
           留空 = latest。
 """,
     timeout=600,
+    background=True,
+    covers=[
+        "守望先锋补丁说明（更新日志，含活动详情）",
+    ],
+    aliases=[
+        "守望先锋·更新日志",
+        "守望先锋·版本更新内容",
+        "守望先锋·活动",
+    ],
 )
 async def ow_patch_notes(bot: Bot, ev: Event):
     """``ow更新 [latest|small|big]``；``ow活动`` 是 ``ow更新 big`` 的别名。"""
@@ -235,6 +296,14 @@ Args:
     text: 可选 快速/竞技 与段位（青铜…英杰），例如 "竞技 大师"；留空 = 竞技全段位。
 """,
     timeout=600,
+    background=True,
+    covers=[
+        "守望先锋天梯选禁用（Ban/Pick）排行",
+    ],
+    aliases=[
+        "守望先锋·banpick",
+        "守望先锋·选禁排行",
+    ],
 )
 async def ow_banpick(bot: Bot, ev: Event):
     _positional, fields = extract_keywords(tokenize(ev.text))

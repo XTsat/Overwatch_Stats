@@ -238,9 +238,19 @@ async def render(
     统一处理：封禁拦截、按需自动安装后端、进度提示、错误码翻译、
     软错误（无对局）的友好文案。
     """
+    # 维护模式在这里统一拦：所有出图指令都必须走 render，
+    # 逐条命令各写一份必然漏（历史上就漏了 9 条，导致 ow封禁 期间照样能查）。
+    blocked = maintenance_message(ev)
+    if blocked:
+        await send_text(bot, ev, blocked)
+        return False
     banned, remain = violation.check_ban(ev, command or endpoint)
     if banned:
-        await send_text(bot, ev, violation.BAN_MESSAGE.format(command=command or endpoint, remain=violation.remain_text(remain)))
+        message = violation.BAN_MESSAGE.format(
+            command=command or endpoint,
+            remain=violation.remain_text(remain),
+        )
+        await send_text(bot, ev, message)
         return False
     if progress:
         await send_progress(bot, ev, progress)

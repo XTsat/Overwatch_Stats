@@ -411,7 +411,8 @@ class DeployManager:
             pool = await accounts.pool_accounts()
         except Exception as exc:  # noqa: BLE001 - 汇总失败不该让部署流程崩
             logger.warning(f"[OverwatchStats] 汇总大神账号失败: {exc}")
-            accounts = []
+            # 只能是 pool：写 accounts 会在下一行抛 UnboundLocalError（局部变量未赋值）
+            pool = []
         self._config["dashen_accounts"] = pool
         return pool
 

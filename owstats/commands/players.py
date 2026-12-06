@@ -34,6 +34,8 @@ sv_ow_match = SV("ow对局", priority=5)
 # 「对局 <英雄> <序号>」的英雄上下文，5 分钟内有效，纯内存
 _hero_context: dict[str, tuple[str, float]] = {}
 _HERO_CONTEXT_TTL = 300.0
+# 上限：不设的话长期运行会随「看过的人数」无限增长（每个群每人一个键）
+_HERO_CONTEXT_MAX = 2000
 
 
 def _hero_key(ev: Event) -> str:
@@ -41,7 +43,15 @@ def _hero_key(ev: Event) -> str:
 
 
 def _remember_hero(ev: Event, hero: str) -> None:
-    _hero_context[_hero_key(ev)] = (hero, time.time() + _HERO_CONTEXT_TTL)
+    now = time.time()
+    if len(_hero_context) >= _HERO_CONTEXT_MAX:
+        # 先清过期项；仍然超量就整表清空（这份缓存只图省一次参数，丢了没影响）
+        expired = [k for k, (_, until) in _hero_context.items() if until <= now]
+        for k in expired:
+            _hero_context.pop(k, None)
+        if len(_hero_context) >= _HERO_CONTEXT_MAX:
+            _hero_context.clear()
+    _hero_context[_hero_key(ev)] = (hero, now + _HERO_CONTEXT_TTL)
 
 
 def _get_hero(ev: Event) -> str:
@@ -64,6 +74,14 @@ Args:
           也可以用 at_user_id 指定被 @ 的人。
 """,
     timeout=600,
+    background=True,
+    covers=[
+        "某玩家的守望先锋详情卡片：段位、核心指标、常玩英雄",
+    ],
+    aliases=[
+        "守望先锋·玩家数据",
+        "守望先锋·查一下某人的数据",
+    ],
 )
 async def ow_profile(bot: Bot, ev: Event):
     blocked = maintenance_message(ev)
@@ -100,6 +118,14 @@ Args:
           也可以用 at_user_id 指定被 @ 的人。
 """,
     timeout=600,
+    background=True,
+    covers=[
+        "守望先锋单局列表与逐局战绩",
+    ],
+    aliases=[
+        "守望先锋·对局列表",
+        "守望先锋·最近的对局",
+    ],
 )
 async def ow_match(bot: Bot, ev: Event):
     """最近对局列表；带序号时直接走单局详情。"""
@@ -158,6 +184,11 @@ async def _match_detail(
     show_all_heroes: bool = True,
 ) -> None:
     """单局详细：后端返回多张图片（JSON replies），逐张下载后发送。"""
+    # 这条路径不走 render()，维护模式必须自己拦（否则 ow封禁 时单局仍能查）
+    blocked = maintenance_message(ev)
+    if blocked:
+        await send_text(bot, ev, blocked)
+        return
     if index > 20:
         await send_text(bot, ev, "❌ 单局序号不能大于 20")
         return
@@ -283,6 +314,14 @@ Args:
           锐评按用户每天限次，次数用完会只出图不点评。
 """,
     timeout=900,
+    background=True,
+    covers=[
+        "守望先锋某一局的详细战绩图",
+    ],
+    aliases=[
+        "守望先锋·单局详情",
+        "守望先锋·第几局详细战绩",
+    ],
 )
 async def ow_match_detail(bot: Bot, ev: Event):
     blocked = maintenance_message(ev)
@@ -333,6 +372,14 @@ Args:
           也可以用 at_user_id 指定被 @ 的人。
 """,
     timeout=600,
+    background=True,
+    covers=[
+        "守望先锋段位分布与当前段位",
+    ],
+    aliases=[
+        "守望先锋·段位",
+        "守望先锋·我现在什么段位",
+    ],
 )
 async def ow_rank(bot: Bot, ev: Event):
     blocked = maintenance_message(ev)
@@ -385,6 +432,14 @@ Args:
           也可以只给 at_user_id 一个人，另一个用说话人自己补上。
 """,
     timeout=600,
+    background=True,
+    covers=[
+        "守望先锋同玩玩家与合玩对局",
+    ],
+    aliases=[
+        "守望先锋·同玩",
+        "守望先锋·跟谁一起玩过",
+    ],
 )
 async def ow_sameplay(bot: Bot, ev: Event):
     blocked = maintenance_message(ev)

@@ -176,6 +176,14 @@ Args:
     text: 无需参数，留空即可。
 """,
     timeout=300,
+    background=True,
+    covers=[
+        "大神账号扫码登录二维码",
+    ],
+    aliases=[
+        "守望先锋·扫码登录",
+        "守望先锋·大神账号登录",
+    ],
 )
 async def ow_qr_login(bot: Bot, ev: Event):
     """用法：ow扫码

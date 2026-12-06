@@ -16,6 +16,7 @@ from __future__ import annotations
 from typing import Any
 
 from gsuid_core.logger import logger
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import text
 
 # 旧表列在历史版本里可能缺这几列，读的时候允许失败
@@ -39,12 +40,17 @@ async def prune_unused_columns(db_engine: Any = None) -> bool:
             return False
     try:
         async with db_engine.begin() as conn:
+            # 用 SQLAlchemy 的 inspector 而不是 PRAGMA：PRAGMA 只有 SQLite 认，
+            # 换 PG / MySQL 时会直接报语法错（这里被兜住，但迁移就静默失效了）。
             columns = await conn.run_sync(
-                lambda c: [row[1] for row in c.exec_driver_sql("PRAGMA table_info(overwatchaccount)")]
+                lambda c: [column["name"] for column in sa_inspect(c).get_columns("overwatchaccount")]
             )
             if "group_id" not in columns:
                 return False
-            await conn.exec_driver_sql("ALTER TABLE overwatchaccount DROP COLUMN group_id")
+            preparer = conn.dialect.identifier_preparer
+            await conn.exec_driver_sql(
+                f"ALTER TABLE {preparer.quote('overwatchaccount')} DROP COLUMN {preparer.quote('group_id')}"
+            )
         logger.info("[OverwatchStats] 账号表已移除不再使用的 group_id 列")
         return True
     except Exception as exc:  # noqa: BLE001 - 老 SQLite 不支持就跳过，不影响功能
@@ -75,9 +81,12 @@ async def merge_legacy_accounts(db_engine: Any = None) -> int:
     rows = _merge(binds, dashens)
     written = 0
     for row in rows:
-        await accounts.OverwatchAccount.insert_data(
-            row["user_id"],
-            row["bot_id"],
+        # 必须用 full_insert_data：insert_data 会先查 (user_id, bot_id, uid) 是否已存在，
+        # 多条「只有大神凭据、还没绑战网」的旧行 uid 都是 ""，第二条起就会命中
+        # data_exist 走 update_data，把该用户已插入的行全部覆写掉。
+        await accounts.OverwatchAccount.full_insert_data(
+            user_id=row["user_id"],
+            bot_id=row["bot_id"],
             uid=row["bnet_id"],
             role_id=row["role_id"],
             token=row["token"],

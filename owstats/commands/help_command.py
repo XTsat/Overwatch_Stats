@@ -28,6 +28,14 @@ Args:
     text: 无需参数，留空即可。
 """,
     timeout=120,
+    background=True,
+    covers=[
+        "本插件的指令总览图",
+    ],
+    aliases=[
+        "守望先锋·帮助",
+        "守望先锋·有哪些指令",
+    ],
 )
 async def ow_help(bot: Bot, ev: Event):
     """完整指令表：优先发图片，渲染失败发文本。所有人拿到的是同一张图。"""
@@ -48,6 +56,14 @@ Args:
     text: 无需参数，留空即可。
 """,
     timeout=60,
+    background=True,
+    covers=[
+        "本插件的高频指令速查图",
+    ],
+    aliases=[
+        "守望先锋·速查",
+        "守望先锋·常用指令",
+    ],
 )
 async def ow_quick_guide(bot: Bot, ev: Event):
     await send_text(bot, ev, QUICK_GUIDE)

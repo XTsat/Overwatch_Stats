@@ -232,7 +232,7 @@ async def save_credential(
 
     if current is None:
         if len(rows) >= MAX_ACCOUNTS:
-            logger.warning(f"[OverwatchStats] 账号已达上限 {MAX_ACCOUNTS}，未保存 role_id={role_id}")
+            logger.warning(f"[OverwatchStats] 账号已达上限 {MAX_ACCOUNTS}，本次凭据未保存")
             return LoginSave(created=False)
         await OverwatchAccount.insert_data(
             user_id,
@@ -246,11 +246,16 @@ async def save_credential(
         return LoginSave(created=True, bnet_id="", replaced_role=0)
 
     old_role = str(getattr(current, "role_id", "") or "").strip()
+    role_changed = old_role != str(role_id)
     replaced = int(old_role) if old_role.isdigit() and int(old_role) != role_id else 0
+    old_token = str(getattr(current, "token", "") or "").strip()
+    # 换了 role_id 却没拿到新 token 时必须清掉旧 token：
+    # 那是**另一个角色**的凭据，留着会让新角色拿旧 token 去签名，必然 401 / 查错人。
+    kept_token = token if token else ("" if role_changed else old_token)
     await _update_row(
         current,
         role_id=str(role_id),
-        token=token or str(getattr(current, "token", "") or "").strip(),
+        token=kept_token,
         note=note or str(getattr(current, "note", "") or "").strip(),
     )
 

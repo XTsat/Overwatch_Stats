@@ -129,7 +129,12 @@ _module(
     ai_alias=lambda *args, **kwargs: None,
 )
 _module("pydantic_ai", RunContext=_Any)
-_module("gsuid_core.server", on_core_start=lambda *a, **k: (lambda f: f), on_core_start_before=lambda *a, **k: (lambda f: f))
+_module(
+    "gsuid_core.server",
+    on_core_start=lambda *a, **k: (lambda f: f),
+    on_core_start_before=lambda *a, **k: (lambda f: f),
+    on_core_shutdown=lambda *a, **k: (lambda f: f),
+)
 class _FakeApp:
     """FastAPI app 的桩：记录注册的路由装饰器即可。"""
 

@@ -55,6 +55,14 @@ Args:
           不要带「快速」「竞技」：这个接口没有模式参数，带了会被拒绝。
 """,
     timeout=600,
+    background=True,
+    covers=[
+        "守望先锋今日战绩图（当天全部对局聚合）",
+    ],
+    aliases=[
+        "守望先锋·今日战绩",
+        "守望先锋·今天打得怎么样",
+    ],
 )
 async def ow_today(bot: Bot, ev: Event):
     await _summary(bot, ev, "/dashen-summary/today/image", "今日总结", "今日")
@@ -72,6 +80,14 @@ Args:
           也可以用 at_user_id 指定被 @ 的人；不要带「快速」「竞技」。
 """,
     timeout=600,
+    background=True,
+    covers=[
+        "守望先锋昨日战绩图",
+    ],
+    aliases=[
+        "守望先锋·昨日战绩",
+        "守望先锋·昨天打得怎么样",
+    ],
 )
 async def ow_yesterday(bot: Bot, ev: Event):
     await _summary(bot, ev, "/dashen-summary/yesterday/image", "昨日总结", "昨日")
@@ -89,6 +105,14 @@ Args:
           也可以用 at_user_id 指定被 @ 的人；不要带「快速」「竞技」。
 """,
     timeout=900,
+    background=True,
+    covers=[
+        "守望先锋本周战绩图（近七天聚合）",
+    ],
+    aliases=[
+        "守望先锋·本周战绩",
+        "守望先锋·这周战绩",
+    ],
 )
 async def ow_week(bot: Bot, ev: Event):
     await _summary(bot, ev, "/dashen-summary/week/image", "周度总结", "本周", timeout=900)
@@ -108,6 +132,14 @@ Args:
           先调 ow_switch_account 切过去再调用本工具。
 """,
     timeout=900,
+    background=True,
+    covers=[
+        "守望先锋赛季战绩总览（需要大神凭据）",
+    ],
+    aliases=[
+        "守望先锋·赛季战绩",
+        "守望先锋·赛季数据",
+    ],
 )
 async def ow_season(bot: Bot, ev: Event):
     """赛季总结长图：上游要求直接传 token + role_id，用**当前账号**的凭据。

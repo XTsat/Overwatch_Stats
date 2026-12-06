@@ -37,7 +37,6 @@ def knowledge_points() -> list[dict[str, Any]]:
             "title": "守望先锋战绩查询 · 指令一览",
             "content": help_text(),
             "tags": ["守望先锋", "ow", "指令", "战绩", "帮助"],
-            "entity": "守望先锋",
         },
         {
             "id": "overwatchstats-account-flow",
@@ -58,7 +57,6 @@ def knowledge_points() -> list[dict[str, Any]]:
                 "AI 不代取、不代填。"
             ),
             "tags": ["守望先锋", "ow", "绑定", "扫码", "登录", "账号"],
-            "entity": "守望先锋",
         },
         {
             "id": "overwatchstats-limits",
@@ -75,7 +73,6 @@ def knowledge_points() -> list[dict[str, Any]]:
                 "- 查不到后端时，请管理员发 ow后端 状态 或 ow后端 部署；AI 不代为执行运维动作。"
             ),
             "tags": ["守望先锋", "ow", "限制", "维护", "报错", "锐评"],
-            "entity": "守望先锋",
         },
     ]
 

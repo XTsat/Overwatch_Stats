@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from gsuid_core.logger import logger
+from gsuid_core.server import on_core_shutdown
 
 from .const import DATA_DIR
 
@@ -60,3 +61,41 @@ async def cleanup_manager() -> None:
     except Exception as exc:  # noqa: BLE001 - 卸载路径不能抛
         logger.warning(f"[OverwatchStats] 清理部署管理器失败: {exc}")
     _manager = None
+
+
+# 注册关停钩子：Core 停机 / 插件热重载时必须停掉自托管后端子进程，
+# 否则它会继续占着 18081 端口一直跑（孤儿进程），下次启动反而绑定失败。
+@on_core_shutdown(priority=10)
+async def _shutdown_cleanup() -> None:
+    await cleanup_manager()
+
+
+def prune_temp_dir(max_age_seconds: float = 24 * 3600.0) -> int:
+    """清理临时图片目录里过期文件，返回删除数量。
+
+    ``DATA_DIR/temp`` 是登录链接二维码与本地保存图片的落盘位置，
+    以前没有任何清理，长期运行会越积越多（磁盘被图片慢慢吃满）。
+    """
+    import time
+
+    from .const import TEMP_DIR
+
+    now = time.time()
+    removed = 0
+    try:
+        for item in TEMP_DIR.iterdir():
+            if not item.is_file():
+                continue
+            try:
+                if now - item.stat().st_mtime < max_age_seconds:
+                    continue
+                item.unlink()
+                removed += 1
+            except OSError:
+                continue  # 清理路径：单个文件删不掉不该中断整体清理
+    except OSError as exc:
+        logger.debug(f"[OverwatchStats] 清理临时目录失败: {exc}")
+        return removed
+    if removed:
+        logger.info(f"[OverwatchStats] 已清理临时文件 {removed} 个")
+    return removed

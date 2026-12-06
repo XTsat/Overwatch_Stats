@@ -16,8 +16,9 @@ PLUGIN_NAME: str = Path(__file__).resolve().parent.parent.name
 # 数据根目录：data/OverwatchStats/
 DATA_DIR: Path = get_res_path() / "OverwatchStats"
 
-# 后端（Overstats）安装目录：data/OverwatchStats/backend/
-BACKEND_DIR: Path = DATA_DIR / "backend"
+# 后端（Overstats）安装目录：data/OverwatchStats/overstats_backend/
+# 必须与 deploy/manager.py 里实际落盘的目录名一致，否则「有没有装过」的判断会错位。
+BACKEND_DIR: Path = DATA_DIR / "overstats_backend"
 
 # 临时图片目录：data/OverwatchStats/temp/
 TEMP_DIR: Path = DATA_DIR / "temp"

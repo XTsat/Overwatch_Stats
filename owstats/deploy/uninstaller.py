@@ -183,6 +183,7 @@ class BackendUninstaller:
                 size = self._dir_size_mb(self._backend_dir)
                 details.append(f"[2/3] 正在删除后端代码目录（{size} MB）: {self._backend_dir}")
                 try:
+                    self._clear_readonly(self._backend_dir)
                     shutil.rmtree(self._backend_dir, ignore_errors=False)
                     total_freed += size
                     details.append(f"[2/3] 后端代码已删除（释放 {size} MB）")
@@ -222,11 +223,27 @@ class BackendUninstaller:
             message = f"后端卸载完成，释放空间 {total_freed:.1f} MB"
             return UninstallResult(True, message, details, total_freed)
 
+    def _clear_readonly(self, path: Path) -> None:
+        """去掉目录树里的只读属性。
+
+        git 在 Windows 上会把 ``.git/objects`` 下的文件标记为只读，
+        直接 ``rmtree`` 会抛 PermissionError 并留下半个目录。
+        """
+        for item in [path, *path.rglob("*")]:
+            try:
+                if item.is_dir():
+                    item.chmod(0o700)
+                else:
+                    item.chmod(0o600)
+            except OSError:
+                continue  # 清理路径：个别文件没权限也不该中断整体卸载
+
     def _force_remove(self, path: Path):
-        """强制删除目录（忽略错误，尽量清理）。"""
+        """强制删除目录（先去只读属性，再忽略错误尽量清理）。"""
+        self._clear_readonly(path)
         try:
             shutil.rmtree(path, ignore_errors=True)
-        except Exception:
+        except Exception:  # noqa: BLE001 - 兜底清理，删不掉就留着
             pass
 
 

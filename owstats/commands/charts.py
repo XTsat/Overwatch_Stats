@@ -59,6 +59,14 @@ Args:
           也可以用 at_user_id 指定被 @ 的人。
 """,
     timeout=600,
+    background=True,
+    covers=[
+        "守望先锋快速模式的英雄强度榜",
+    ],
+    aliases=[
+        "守望先锋·快速强度榜",
+        "守望先锋·快速模式谁最强",
+    ],
 )
 async def ow_quick_strength(bot: Bot, ev: Event):
     await _strength(bot, ev, competitive=False)
@@ -76,6 +84,14 @@ Args:
           也可以用 at_user_id 指定被 @ 的人。
 """,
     timeout=600,
+    background=True,
+    covers=[
+        "守望先锋竞技模式的英雄强度榜",
+    ],
+    aliases=[
+        "守望先锋·竞技强度榜",
+        "守望先锋·竞技模式谁最强",
+    ],
 )
 async def ow_competitive_strength(bot: Bot, ev: Event):
     await _strength(bot, ev, competitive=True)
@@ -128,6 +144,14 @@ Args:
           也可以用 at_user_id 指定被 @ 的人。
 """,
     timeout=600,
+    background=True,
+    covers=[
+        "守望先锋快速模式英雄表现云图",
+    ],
+    aliases=[
+        "守望先锋·快速云图",
+        "守望先锋·快速模式英雄分布图",
+    ],
 )
 async def ow_quick_treemap(bot: Bot, ev: Event):
     await _treemap(bot, ev, competitive=False)
@@ -145,6 +169,14 @@ Args:
           也可以用 at_user_id 指定被 @ 的人。
 """,
     timeout=600,
+    background=True,
+    covers=[
+        "守望先锋竞技模式英雄表现云图",
+    ],
+    aliases=[
+        "守望先锋·竞技云图",
+        "守望先锋·竞技模式英雄分布图",
+    ],
 )
 async def ow_competitive_treemap(bot: Bot, ev: Event):
     await _treemap(bot, ev, competitive=True)
@@ -162,6 +194,14 @@ Args:
           也可以用 at_user_id 指定被 @ 的人。
 """,
     timeout=600,
+    background=True,
+    covers=[
+        "守望先锋地图维度的英雄表现云图",
+    ],
+    aliases=[
+        "守望先锋·地图云图",
+        "守望先锋·各地图英雄表现",
+    ],
 )
 async def ow_map_treemap(bot: Bot, ev: Event):
     blocked = maintenance_message(ev)
@@ -195,6 +235,14 @@ Args:
     text: 英雄名，例如 "猎空"、"安娜"、"毛加"。
 """,
     timeout=600,
+    background=True,
+    covers=[
+        "守望先锋威能（天赋）选择率与胜率榜",
+    ],
+    aliases=[
+        "守望先锋·威能",
+        "守望先锋·天赋选择率",
+    ],
 )
 async def ow_hero_perk(bot: Bot, ev: Event):
     positional, _fields = extract_keywords(tokenize(ev.text))
@@ -224,6 +272,14 @@ Args:
           例如 "猎空 竞技 钻石"；只给英雄名时默认竞技、全段位。
 """,
     timeout=600,
+    background=True,
+    covers=[
+        "守望先锋单个英雄的详细数据与榜单",
+    ],
+    aliases=[
+        "守望先锋·英雄数据",
+        "守望先锋·某个英雄怎么样",
+    ],
 )
 async def ow_hero_pick(bot: Bot, ev: Event):
     positional, fields = extract_keywords(tokenize(ev.text))
@@ -258,6 +314,14 @@ Args:
     text: 可选 快速/竞技 与段位（青铜…英杰），例如 "竞技 钻石"；留空 = 竞技全段位。
 """,
     timeout=600,
+    background=True,
+    covers=[
+        "守望先锋英雄/段位的分布统计图",
+    ],
+    aliases=[
+        "守望先锋·分布",
+        "守望先锋·英雄登场分布",
+    ],
 )
 async def ow_distribution(bot: Bot, ev: Event):
     _positional, fields = extract_keywords(tokenize(ev.text))

@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from gsuid_core.logger import logger
 from gsuid_core.server import on_core_start
 from gsuid_core.sv import Plugins
@@ -45,6 +47,13 @@ async def _startup() -> None:
     except Exception as exc:  # noqa: BLE001 - 建表/迁移失败也要让其余功能先起来
         logger.error(f"[OverwatchStats] 数据表准备失败: {exc}")
 
+    try:
+        from .runtime import prune_temp_dir
+
+        await asyncio.to_thread(prune_temp_dir)
+    except Exception as exc:  # noqa: BLE001 - 清理失败不该影响插件加载
+        logger.debug(f"[OverwatchStats] 临时目录清理失败: {exc}")
+
     manager = await init_manager()
     logger.info(f"[OverwatchStats] v{OverwatchStatsVersion} 已加载")
     if manager is None:
@@ -58,11 +67,12 @@ async def _startup() -> None:
 @on_core_start(priority=20)
 async def _register_login_routes() -> None:
     """注册网页登录路由（获取大神 role_id / token）与全局帮助入口。"""
-    from .help import register_ow_help
+    from .help import register_ow_help, register_ow_meta
     from .web.login import register_login_routes
 
     register_login_routes()
     register_ow_help()
+    register_ow_meta()
 
 
 def __getattr__(name: str):  # pragma: no cover - 仅用于类型/调试

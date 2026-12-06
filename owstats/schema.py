@@ -59,7 +59,13 @@ def _add_missing_columns(conn: Any, tables: Sequence[Any]) -> list[str]:
         existing = [column["name"] for column in inspector.get_columns(table.name)]
         for column in missing_columns(table, existing):
             ddl_type = column.type.compile(dialect=conn.dialect)
-            statement = f'ALTER TABLE "{table.name}" ADD COLUMN "{column.name}" {ddl_type}'
+            # 标识符转义交给方言：SQLite/PG 用双引号，MySQL 用反引号，
+            # 写死双引号在 MySQL 上（没开 ANSI_QUOTES）会直接语法错误。
+            preparer = conn.dialect.identifier_preparer
+            statement = (
+                f"ALTER TABLE {preparer.quote(table.name)} "
+                f"ADD COLUMN {preparer.quote(column.name)} {ddl_type}"
+            )
             conn.execute(text(statement))
             executed.append(statement)
     return executed

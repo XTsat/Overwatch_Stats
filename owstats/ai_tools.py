@@ -19,7 +19,13 @@ from .commands.bind import bind_account
 from .context import is_valid_bnet_id
 
 
-@ai_tools(category="common", timeout=30.0)
+@ai_tools(
+    # default 而不是 common：common 是跨插件高频池，多游戏共存时容易互相误召回
+    category="default",
+    timeout=30.0,
+    covers=["当前用户在本插件绑定的守望先锋战网账号与大神登录状态"],
+    aliases=["守望先锋·我的账号列表", "守望先锋·我绑了哪些战网"],
+)
 async def ow_my_accounts(ctx: RunContext[ToolContext]) -> str:
     """查看当前用户绑定的全部战网账号、当前账号与大神登录状态（纯文本，不发图）。
 
@@ -36,7 +42,12 @@ async def ow_my_accounts(ctx: RunContext[ToolContext]) -> str:
     return format_accounts(items)
 
 
-@ai_tools(category="common", timeout=30.0)
+@ai_tools(
+    category="default",
+    timeout=30.0,
+    covers=["切换当前使用的守望先锋战网账号（只改默认标记，可切回）"],
+    aliases=["守望先锋·切换账号", "守望先锋·换个号查战绩"],
+)
 async def ow_switch_account(
     ctx: RunContext[ToolContext],
     index: int,
@@ -83,7 +94,12 @@ async def ow_switch_account(
     )
 
 
-@ai_tools(category="common", timeout=60.0)
+@ai_tools(
+    category="default",
+    timeout=60.0,
+    covers=["为当前用户新增一条守望先锋战网账号绑定"],
+    aliases=["守望先锋·绑定战网账号", "守望先锋·添加要查的战网"],
+)
 async def ow_bind_bnet(
     ctx: RunContext[ToolContext],
     bnet_id: str,
