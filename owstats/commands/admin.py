@@ -163,13 +163,27 @@ async def _do_restart(bot: Bot, ev: Event) -> None:
     await send_text(bot, ev, ("✅ " if result.success else "❌ ") + result.message)
 
 
+async def _redacted_log_text(lines: list[str], empty: str) -> str:
+    """把日志行拼成一段可直接发到群里的文本，并抹掉已知凭据。
+
+    后端 stdout 原样转发是实打实的外泄面：自托管后端的 config.py 里写着全实例
+    明文 token，上游打印一次配置，凭据就进了群。脱敏放在这里（唯一的转发出口），
+    而不是让每个读日志的地方各记一遍。
+    """
+    from ..pool import known_secrets
+    from ..redact import redact_text
+
+    if not lines:
+        return empty
+    return redact_text("\n".join(lines), await known_secrets())
+
+
 async def _do_log(bot: Bot, ev: Event) -> None:
     manager = get_manager()
     if manager is None:
         await send_text(bot, ev, _NO_MANAGER)
         return
-    lines = manager.get_backend_logs(30)
-    text = "\n".join(lines) if lines else "（还没有后端日志）"
+    text = await _redacted_log_text(manager.get_backend_logs(30), "（还没有后端日志）")
     await send_text(bot, ev, f"📄 最近后端日志\n{text}")
 
 
@@ -178,8 +192,7 @@ async def _do_deploy_log(bot: Bot, ev: Event) -> None:
     if manager is None:
         await send_text(bot, ev, _NO_MANAGER)
         return
-    lines = manager.get_logs(30)
-    text = "\n".join(lines) if lines else "（还没有部署日志）"
+    text = await _redacted_log_text(manager.get_logs(30), "（还没有部署日志）")
     await send_text(bot, ev, f"📄 最近部署日志\n{text}")
 
 

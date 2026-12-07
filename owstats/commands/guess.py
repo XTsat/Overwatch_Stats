@@ -18,7 +18,7 @@ from gsuid_core.logger import logger
 from gsuid_core.models import Event
 from gsuid_core.sv import SV
 
-from ..backend import resolve_backend_url
+from ..backend import resolve_backend_url, validate_image_bytes
 from ..context import maintenance_message, send_progress
 from ..reply import send_image, send_text
 
@@ -98,9 +98,16 @@ def _split_replies(replies: Any) -> tuple[list[str], list[bytes]]:
             if not raw:
                 continue
             try:
-                images.append(base64.b64decode(raw))
+                body = base64.b64decode(raw)
             except (ValueError, TypeError):
                 logger.warning("[OverwatchStats] 猜猜题面图片 base64 解码失败")
+                continue
+            # 与后端信封、单局取图同一条规则：必须是真图片，否则会把错误体当图发出去
+            invalid = validate_image_bytes(body)
+            if invalid:
+                logger.error(f"[OverwatchStats] 猜猜题面图片校验失败（{invalid}），已丢弃")
+                continue
+            images.append(body)
     return texts, images
 
 

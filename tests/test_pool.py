@@ -85,14 +85,18 @@ def test_summary_counts_written_rows(monkeypatch, backend_dir, written) -> None:
 
 
 def test_summary_without_restart_does_not_raise(monkeypatch, backend_dir, written) -> None:
-    """后端已有真实账号：不重启，摘要仍要正确数出行数（此前的 TypeError 就在这条路径）。"""
+    """后端已有真实账号、本次也没撤下凭据：不重启，摘要仍要正确数出行数。
+
+    （摘要数错行数那次 TypeError 就发生在这条路径上。``token`` 与配置里现有的一致，
+    否则「池里少了凭据」会按撤权处理并重启——那是另一条分支。）
+    """
     manager = _FakeManager(backend_dir)
     _install_manager(monkeypatch, manager)
     # 配置里已有真实账号 → _has_real_accounts 为真 → 走「下次重启生效」分支
     (backend_dir / "config" / "config.py").write_text("DASHEN_ACCOUNTS = [{'token': 'real'}]\n", encoding="utf-8")
 
     async def _pool_accounts():
-        return [{"name": "a", "role_id": 1, "token": "t"}]
+        return [{"name": "a", "role_id": 1, "token": "real"}]
 
     monkeypatch.setattr(accounts, "pool_accounts", _pool_accounts)
 

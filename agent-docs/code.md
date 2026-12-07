@@ -62,6 +62,7 @@ from gsuid_core.logger import logger
 
 - 每条日志带 `[OverwatchStats]` 前缀；域内可再细分，如 `[OverwatchStats][部署]`。
 - 异常必须记录**可定位的上下文**（端点、状态码、错误码、用户无关的入参摘要），不记 token / role_id / 密码 / 完整 URL 查询串。
+- **把外部进程的输出转发到聊天前必须脱敏**：`ow后端 日志` / `ow后端 部署日志` 走 `commands/admin.py::_redacted_log_text`（`redact_text()` + `pool.known_secrets()`）。后端 stdout 里一旦出现配置，就是全实例明文 token 进群；新加任何「把子进程输出发给人」的入口也要过这一层。
 - 失败路径用 `warning`（可降级）/ `error`（功能不可用）；`info` 只写状态转折（启动、部署阶段、登录成功），不写每请求流水。
 - 禁止 `import logging`、`logging.getLogger()`（含「SDK 缺失时退回标准库」这类降级分支），禁止 `loguru` 等第三方日志库。
 - **存量代码同样受检**：老文件、早先写法没有豁免，改到哪一段就迁哪一段。收尾时在项目根跑下面这条，**必须无输出**——它是上游 `tools/sync-check.sh`「代码」栏的 GsCore 等价物（上游那份按 `from astrbot.api import logger` 写死，本仓库跑不了）：无输出才说明日志规则真的落地，而不是「新写的这段没写错」。

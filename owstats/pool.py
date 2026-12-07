@@ -9,7 +9,9 @@ customerToken——所以池里至少要有一个有效账号。
 
 1. 登录成功后立刻把凭据写进后端 ``config.py``（纯落盘，成本为零、不影响在跑的进程）；
 2. **只有当后端现在还用着占位账号**（一个真实账号都没有）时才重启一次让它立刻生效；
-3. 其余情况等下一次 ``ow后端重启`` / ``ow后端更新`` 自然生效。
+3. 其余情况等下一次 ``ow后端重启`` / ``ow后端更新`` 自然生效；
+4. **池里少了凭据**（退登 / 删号 / 解绑，或换号登录把旧 token 顶掉）必须立刻重启：
+   后端只在启动时读一次账号池，不重启那条旧 token 还会被拿去查别人。
 
 这样既不会因为一次登录就重启后端，也能保证第一个登录的人让整条链路立刻可用。
 
@@ -20,6 +22,7 @@ customerToken——所以池里至少要有一个有效账号。
 
 from __future__ import annotations
 
+import ast
 import asyncio
 from pathlib import Path
 
@@ -74,6 +77,7 @@ async def sync_backend_pool(*, restart_when_empty: bool = True, reason: str = ""
 
     async with _get_lock():
         was_empty = not _has_real_accounts(backend_dir)
+        before_tokens = _config_tokens(backend_dir)
         pool_rows = await accounts.pool_accounts()
         ok, msg = config_writer.write_config(backend_dir, await manager.backend_config())
         if not ok:
@@ -81,8 +85,12 @@ async def sync_backend_pool(*, restart_when_empty: bool = True, reason: str = ""
             return f"写入后端配置失败：{msg}"
         if not pool_rows:
             return "库里还没有可用账号，后端继续用占位账号运行"
-        if was_empty and restart_when_empty:
-            logger.info(f"[OverwatchStats] 后端此前没有真实账号({reason})，重启使其生效")
+        # 池里**少了**凭据（换号登录把旧 token 顶掉、管理员手动同步）也必须重启：
+        # 后端只在启动时读一次账号池，不重启的话那条旧 token 还会被拿去查别人。
+        dropped = before_tokens - {str(row.get("token") or "") for row in pool_rows}
+        if (was_empty and restart_when_empty) or dropped:
+            why = "此前没有真实账号" if was_empty else f"撤下了 {len(dropped)} 条凭据"
+            logger.info(f"[OverwatchStats] 账号池变化需要重启({reason}/{why})")
             result = await manager.restart()
             if result.success:
                 return f"账号池已写入并重启后端（{len(pool_rows)} 个账号）"
@@ -98,6 +106,34 @@ def _config_text(backend_dir: Path) -> str:
         return _config_file(backend_dir).read_text(encoding="utf-8")
     except OSError:
         return ""
+
+
+def _config_tokens(backend_dir: Path) -> set[str]:
+    """取出后端 ``config.py`` 里 ``DASHEN_ACCOUNTS`` 的 token 集合；取不到返回空集。
+
+    用 ``ast`` 而不是正则：这份文件是生成的 Python，含中文注释与其它表达式，
+    正则会把注释里的示例 token 也算进来。
+    """
+    text = _config_text(backend_dir)
+    if not text:
+        return set()
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return set()
+    for node in tree.body:
+        if not isinstance(node, ast.Assign):
+            continue
+        if not any(getattr(target, "id", "") == "DASHEN_ACCOUNTS" for target in node.targets):
+            continue
+        try:
+            parsed = ast.literal_eval(node.value)
+        except (ValueError, SyntaxError):
+            return set()
+        if not isinstance(parsed, list):
+            return set()
+        return {str(item.get("token") or "").strip() for item in parsed if isinstance(item, dict)} - {""}
+    return set()
 
 
 async def revoke_backend_credentials(tokens: list[str], *, reason: str = "") -> str:
@@ -123,8 +159,7 @@ async def revoke_backend_credentials(tokens: list[str], *, reason: str = "") -> 
         return ""
 
     async with _get_lock():
-        text = _config_text(backend_dir)
-        in_use = [token for token in wanted if token in text]
+        in_use = [token for token in wanted if token in _config_tokens(backend_dir)]
         ok, msg = config_writer.write_config(backend_dir, await manager.backend_config())
         if not ok:
             logger.error(f"[OverwatchStats] 撤权写后端配置失败({reason}): {msg}")
@@ -183,6 +218,17 @@ def schedule_pool_revoke(tokens: list[str], *, reason: str = "") -> bool:
     _background.add(task)
     task.add_done_callback(_background.discard)
     return True
+
+
+async def known_secrets() -> list[str]:
+    """当前实例里不该外发的明文值：池里所有大神 token + 赛事接口 Key。
+
+    给「转发后端日志到群」前的脱敏用（见 ``commands/admin.py`` 的 ``ow后端 日志``）。
+    现取现用，不读部署管理器的配置快照——否则刚登录写入的 token 会漏掉。
+    """
+    values = [str(row.get("token") or "").strip() for row in await accounts.pool_accounts()]
+    values.append(str(cfg.get_config("ow_esports_api_key") or "").strip())
+    return [value for value in values if value]
 
 
 def schedule_pool_sync(*, reason: str = "") -> None:

@@ -94,6 +94,8 @@ git clone/pull（加速源） → 建 venv → pip install（镜像） → 写�
 
 **唯一例外是撤权**：退登 / 删号 / 解绑必须「重写 `config.py` + 重启后端」（`pool.revoke_backend_credentials`，指令层用 `schedule_pool_revoke` 丢后台跑，别卡住回复）。只删数据库那一行不算撤权——后端进程启动后就再也不读配置，撤掉的明文 token 会继续留在共享池里替别人查战绩。落盘前先比一次「当前配置里还有没有这几个 token」，没有就不重启，免得白抖一次。
 
+登录链路走另一条：`sync_backend_pool()` 写完配置后用 `_config_tokens()`（`ast` 解析 `DASHEN_ACCOUNTS`）比对「写之前有哪些 token / 写之后剩哪些」，**只要少了就重启**——换号登录把旧 token 顶掉属于同一类撤权，不能等下次重启；纯新增账号不重启。
+
 ## 7. 反例
 
 ```python

@@ -374,7 +374,7 @@ def write_config(backend_dir: str | Path, config: dict) -> tuple[bool, str]:
         tmp_file = config_file.with_name(f"{config_file.name}.tmp")
         tmp_file.write_text(content, encoding="utf-8")
         try:
-            # 这份文件里是全实例账号的明文 token（开了「共享模型凭据」还有 api_key）：
+            # 这份文件里是全实例账号的明文 token（模型凭据已不再写入）：
             # 只让运行用户读写，同机的其他用户不该能读到
             os.chmod(tmp_file, 0o600)
         except OSError:  # Windows / 受限文件系统不支持改权限，跳过
