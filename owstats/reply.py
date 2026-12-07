@@ -67,7 +67,8 @@ async def send_image(bot: Bot, ev: Event, data: bytes, at_sender: bool = False) 
         logger.error(f"[OverwatchStats] 图片发送失败({len(data)} bytes): {exc}")
         return False
     if bool(cfg.get_config("save_image_locally")):
-        _save_local(data)
+        # 写的是整张图（默认上限 8 MB），同步写在协程里会卡住整个事件循环
+        await asyncio.to_thread(_save_local, data)
     return True
 
 
@@ -106,7 +107,8 @@ def _save_local(data: bytes) -> None:
     from .const import TEMP_DIR
 
     try:
-        name = f"ow_{datetime.now().strftime('%Y%m%d_%H%M%S')}.png"
+        # 带上微秒：同一秒连出两张图时不会互相覆盖（排查时少一张就白存了）
+        name = f"ow_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}.png"
         (TEMP_DIR / name).write_bytes(data)
         logger.debug(f"[OverwatchStats] 图片已存本地: {TEMP_DIR / name}")
     except OSError as exc:
