@@ -90,4 +90,9 @@ async def ow_unbind(bot: Bot, ev: Event):
         tail = f"，当前账号：【{current.bnet_id or '未绑定战网'}】"
     else:
         tail = "，你现在没有账号了"
+    # 解绑会连大神凭据一起删掉：只删库不撤池，那条 token 还会被其他查询继续用
+    from ..pool import schedule_pool_revoke
+
+    if schedule_pool_revoke([removed.token], reason="解绑"):
+        tail += "（已从共享账号池撤下该凭据，后端重启后彻底失效）"
     await send_text(bot, ev, f"✅ 已删除账号【{name}】（含大神登录）{tail}")

@@ -10,6 +10,7 @@ Overstats 的 config/config.py 是纯 Python 文件，loader.py 仅对 host/port
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -383,6 +384,12 @@ def write_config(backend_dir: str | Path, config: dict) -> tuple[bool, str]:
             return False, f"生成的 config.py 语法错误: {e}"
         tmp_file = config_file.with_name(f"{config_file.name}.tmp")
         tmp_file.write_text(content, encoding="utf-8")
+        try:
+            # 这份文件里是全实例账号的明文 token（开了「共享模型凭据」还有 api_key）：
+            # 只让运行用户读写，同机的其他用户不该能读到
+            os.chmod(tmp_file, 0o600)
+        except OSError:  # Windows / 受限文件系统不支持改权限，跳过
+            pass
         tmp_file.replace(config_file)
     except Exception as e:
         logger.error(f"[OverwatchStats][部署] 写入 config.py 失败: {e}")

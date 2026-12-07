@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 from gsuid_core.help.utils import register_help
@@ -95,8 +96,6 @@ def register_ow_meta() -> None:
 
 
 def _register_meta() -> None:
-    from ..const import DATA_DIR
-
     icon = None
     try:
         from PIL import Image
@@ -117,12 +116,41 @@ def _register_meta() -> None:
     try:
         from gsuid_core.utils.backup.hints import register_backup_path
 
-        register_backup_path(
-            PLUGIN_NAME,
-            DATA_DIR,
-            "user_data",
-            "大神账号凭据、群配置、部署状态与发布清单（丢了要重新登录）",
-            True,
-        )
+        _register_backup_hints(register_backup_path)
     except Exception as exc:  # noqa: BLE001 - 同上
         logger.warning(f"[OverwatchStats] 注册备份建议失败: {exc}")
+
+
+def _register_backup_hints(register: Callable[..., object]) -> None:
+    """只把「小、且丢了要人工重做」的文件勾进备份，其余标成可重新生成。
+
+    ``DATA_DIR`` 整个勾上是错的：里面躺着几百 MB 的虚拟环境、后端代码副本，
+    还有后端 ``config/config.py``——那份文件里写着**全实例所有账号的明文 token**。
+    整目录备份等于把凭据复制进备份包，还顺带把包撑大几个数量级。
+
+    真正不可再生的是两份 JSON：插件配置（网页控制台的同一份）与群配置。
+    后端、venv、临时浏览器目录、状态文件都能重新生成或本来就会过期。
+    """
+    from ..const import DATA_DIR
+
+    register(
+        PLUGIN_NAME,
+        DATA_DIR / "config.json",
+        "config",
+        "插件配置：登录页地址、赛事接口 Key 等（网页控制台同一份，几 KB）",
+        True,
+        (DATA_DIR,),
+    )
+    register(PLUGIN_NAME, DATA_DIR / "group_config.json", "user_data", "群配置：每个群的开关，丢了要重设", True)
+    register(
+        PLUGIN_NAME,
+        DATA_DIR / "overstats_backend",
+        "regenerable",
+        "一键安装的后端代码（含写有全实例 token 的 config/config.py），可重新部署",
+    )
+    register(PLUGIN_NAME, DATA_DIR / "overstats_backend_venv", "regenerable", "后端虚拟环境，可重新安装")
+    register(PLUGIN_NAME, DATA_DIR / "browser_profiles", "regenerable", "扫码登录的临时浏览器目录，用完即删")
+    register(PLUGIN_NAME, DATA_DIR / "temp", "regenerable", "临时图片与登录二维码，启动时自动清理")
+    register(PLUGIN_NAME, DATA_DIR / "backend_state.json", "regenerable", "上次部署结果，重新部署后自动重建")
+    register(PLUGIN_NAME, DATA_DIR / "ai_review_usage.json", "regenerable", "AI 锐评的每日次数计数，丢了只是重算限额")
+    register(PLUGIN_NAME, DATA_DIR / "violation_bans.json", "regenerable", "违规封禁记录，12 小时后本来就会过期")

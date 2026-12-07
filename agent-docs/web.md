@@ -39,6 +39,8 @@ async def login_page(token: str) -> HTMLResponse: ...
 
 排障要点：链接打不开九成是「机器人所在机器地址用户访问不到」（容器部署），让用户把配置项 `login_url` 填成可达域名后重发 `ow登录`。
 
+**没配 `login_url` 时的回落规则**：`resolve_login_base()` 只在 HOST / 本机网卡是内网地址时拼 `http://<内网IP>:<PORT>`；一旦探测到**公网 IP**（单网卡云服务器常见）就返回空串、拒绝下发——链接里带着一次性 token、回传的又是 role_id / token，明文 http 发到公网等于交给链路上所有人。这种机器必须显式填 https 域名。
+
 ## 3. 三种登录方式的关系
 
 | 方式 | 入口 | 依赖 | 说明 |

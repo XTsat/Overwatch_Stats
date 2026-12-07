@@ -12,6 +12,10 @@ customerToken——所以池里至少要有一个有效账号。
 3. 其余情况等下一次 ``ow后端重启`` / ``ow后端更新`` 自然生效。
 
 这样既不会因为一次登录就重启后端，也能保证第一个登录的人让整条链路立刻可用。
+
+**撤权是另一条路**：退登 / 删号 / 解绑只删数据库是不够的——后端进程启动时读一次
+配置后就不再碰它，撤掉的 token 会继续留在共享池里被用来查别人。所以撤权必须
+「重写 ``config.py`` + 重启进程」，见 :func:`revoke_backend_credentials`。
 """
 
 from __future__ import annotations
@@ -86,6 +90,99 @@ async def sync_backend_pool(*, restart_when_empty: bool = True, reason: str = ""
             return f"账号池已写入，但重启后端失败：{result.message}"
         logger.info(f"[OverwatchStats] 账号池已更新({reason})，{len(pool_rows)} 个账号，下次重启生效")
         return f"账号池已更新（{len(pool_rows)} 个账号），下次重启后端生效"
+
+
+def _config_text(backend_dir: Path) -> str:
+    """读后端当前生效的那份 ``config.py``；读不到当成空串（等同「池里没有」）。"""
+    try:
+        return _config_file(backend_dir).read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
+async def revoke_backend_credentials(tokens: list[str], *, reason: str = "") -> str:
+    """把已撤权的凭据从后端账号池剔除，并重启让在跑的进程放手。
+
+    后端只在进程启动时读一次 ``config/config.py``，所以「只删数据库」等于没撤权：
+    已退登的明文 token 仍留在共享池里被继续用来查别人。这里先落盘（成本为零），
+    确认配置里确实还写着这些 token 时才重启一次——没写过的就不用白重启。
+
+    Returns:
+        一句可直接展示的摘要；外部后端 / 未部署 / 没给 token 时返回空串（无需处理）。
+    """
+    if not cfg.is_self_hosted():
+        return ""
+    manager = get_manager()
+    if manager is None:
+        return ""
+    backend_dir = Path(manager.backend_dir)
+    if not (backend_dir / "run.py").exists():
+        return ""
+    wanted = [token for token in (str(item or "").strip() for item in tokens) if token]
+    if not wanted:
+        return ""
+
+    async with _get_lock():
+        text = _config_text(backend_dir)
+        in_use = [token for token in wanted if token in text]
+        ok, msg = config_writer.write_config(backend_dir, await manager.backend_config())
+        if not ok:
+            logger.error(f"[OverwatchStats] 撤权写后端配置失败({reason}): {msg}")
+            return f"写入后端配置失败：{msg}"
+        if not in_use:
+            logger.info(f"[OverwatchStats] 账号池里本来就没有这些凭据({reason})，不重启后端")
+            return "共享账号池里已经没有该凭据，无需重启后端"
+        logger.info(f"[OverwatchStats] 已撤权的凭据仍在账号池里({reason})，重启后端使其失效")
+        result = await manager.restart()
+        if result.success:
+            return "已从共享账号池剔除该凭据并重启后端"
+        logger.warning(f"[OverwatchStats] 撤权已写盘但重启失败: {result.message}")
+        return f"已从共享账号池剔除该凭据，但重启后端失败：{result.message}"
+
+
+async def _guarded_revoke(tokens: list[str], *, reason: str = "") -> None:
+    try:
+        summary = await revoke_backend_credentials(tokens, reason=reason)
+        if summary:
+            logger.info(f"[OverwatchStats] 账号池撤权: {summary}")
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - 后台任务不能把异常抛到没人接的地方
+        logger.warning(f"[OverwatchStats] 账号池撤权异常: {exc}")
+
+
+def schedule_pool_revoke(tokens: list[str], *, reason: str = "") -> bool:
+    """后台撤权（重启要几秒到几十秒，不能卡着退登的回复）。
+
+    先确认这几条 token 确实还写在后端配置里，否则不排任务、调用方也不用给用户
+    「正在重启」的提示（本来就没这东西在用）。
+
+    Returns:
+        是否真的排了一个撤权任务。
+    """
+    if not cfg.is_self_hosted():
+        return False
+    manager = get_manager()
+    if manager is None:
+        return False
+    backend_dir = Path(manager.backend_dir)
+    if not (backend_dir / "run.py").exists():
+        return False
+    wanted = [str(token).strip() for token in tokens if str(token or "").strip()]
+    if not wanted:
+        return False
+    text = _config_text(backend_dir)
+    if not any(token in text for token in wanted):
+        logger.info(f"[OverwatchStats] 账号池里本来就没有这些凭据({reason})，不上报撤权")
+        return False
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:  # 没有事件循环（理论上不会发生）就直接跳过
+        return False
+    task = loop.create_task(_guarded_revoke(wanted, reason=reason))
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+    return True
 
 
 def schedule_pool_sync(*, reason: str = "") -> None:

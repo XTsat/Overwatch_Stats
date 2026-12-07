@@ -82,6 +82,20 @@ async def _usage(bot: Bot, ev: Event) -> None:
     await send_text(bot, ev, f"❌ 用法：ow账号 / ow账号 序号 / ow账号 退登 序号 / ow账号 删 序号（{tip}）")
 
 
+def _revoke_tail(token: str, *, reason: str) -> str:
+    """撤权提示：退登 / 删号后把这条凭据从共享账号池里撤掉。
+
+    只删数据库是不够的：后端进程只在启动时读一次账号池，撤掉的 token 会继续
+    留在池里被用来查别人。这里排一个后台任务（重写配置 + 必要时重启后端），
+    重启要几秒到几十秒，不能卡着这条回复。
+    """
+    from ..pool import schedule_pool_revoke
+
+    if not schedule_pool_revoke([token], reason=reason):
+        return ""
+    return "（已从共享账号池撤下该凭据，后端重启后彻底失效）"
+
+
 async def _logout(bot: Bot, ev: Event, tokens: list[str]) -> None:
     index = _parse_index(tokens, 1)
     if tokens[1:] and index is None:
@@ -96,7 +110,8 @@ async def _logout(bot: Bot, ev: Event, tokens: list[str]) -> None:
             await send_text(bot, ev, "ℹ️ 这个账号没有登录过大神")
         return
     name = removed.bnet_id or "未绑定战网的那个账号"
-    await send_text(bot, ev, f"✅ 已退出【{name}】的大神登录（role_id {removed.role_id}）")
+    tail = _revoke_tail(removed.token, reason="退登")
+    await send_text(bot, ev, f"✅ 已退出【{name}】的大神登录（role_id {removed.role_id}）{tail}")
 
 
 async def _delete(bot: Bot, ev: Event, tokens: list[str]) -> None:
@@ -115,7 +130,7 @@ async def _delete(bot: Bot, ev: Event, tokens: list[str]) -> None:
     rest = await acc_db.list_accounts(ev.user_id, ev.bot_id)
     name = removed.bnet_id or "未绑定战网的账号"
     tail = f"，当前账号是【{rest[0].bnet_id}】" if rest and rest[0].bnet_id else ""
-    await send_text(bot, ev, f"✅ 已删除账号【{name}】（含大神登录）{tail}")
+    await send_text(bot, ev, f"✅ 已删除账号【{name}】（含大神登录）{tail}{_revoke_tail(removed.token, reason='删号')}")
 
 
 @sv_ow_account.on_command(("账号", "我的"), block=True)

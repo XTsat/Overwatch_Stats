@@ -69,6 +69,21 @@ def _core_value(key: str, default: object) -> object:
     return default if value in (None, "") else value
 
 
+def _is_public_host(host: str) -> bool:
+    """这个地址是不是「公网可直连」的 IP。
+
+    只认 IP 字面量：域名不解析（命令里发 DNS 查询既慢又不可靠），
+    域名场景本来就该直接在配置里填「登录页地址」。
+    """
+    import ipaddress
+
+    try:
+        addr = ipaddress.ip_address(str(host or "").strip().strip("[]"))
+    except ValueError:
+        return False
+    return bool(getattr(addr, "is_global", False))
+
+
 def resolve_login_base() -> tuple[str, bool]:
     """算登录页根地址，并说明地址是不是配置里指定的。
 
@@ -79,9 +94,14 @@ def resolve_login_base() -> tuple[str, bool]:
        这类「本机」值时，换成本机网卡的真实地址；
     3. **127**：连本机地址都探测不到，才退回 127.0.0.1。
 
+    **公网地址一律拒绝回落**（返回空串）：单网卡的公网机器上，探测到的就是
+    公网 IP，拼出来的却只是 ``http://`` 明文链接——链接里带着一次性 token，
+    提交页还要回传 role_id / token，全程可被链路上任何人看到。这种机器必须
+    显式配一个 https 域名，宁可让用户看到「请先配登录页地址」也不要下发明文链接。
+
     Returns:
-        ``(base, configured)``；``configured`` 为假时链接只有本机 / 内网能开，
-        提示里要说明，否则用户只会以为链接坏了。
+        ``(base, configured)``；``base`` 为空表示拒绝下发（调用方提示去配 HTTPS），
+        ``configured`` 为假时链接只有本机 / 内网能开，提示里要说明。
     """
     from .. import config as cfg
 
@@ -98,9 +118,14 @@ def resolve_login_base() -> tuple[str, bool]:
         port = 8080
 
     if host and host not in ("0.0.0.0", "::", "localhost", "127.0.0.1"):
+        if _is_public_host(host):
+            return "", False
         return f"http://{host}:{port}", False
 
-    return f"http://{local_ip()}:{port}", False
+    address = local_ip()
+    if _is_public_host(address):
+        return "", False
+    return f"http://{address}:{port}", False
 
 
 def build_login_hint(url: str, ttl_min: int, qr_sent: bool = False, configured: bool = True) -> str:
@@ -167,8 +192,18 @@ async def ow_login(bot: Bot, ev: Event):
         await send_text(bot, ev, f"⚠️ {why}")
         return
 
-    token = create_session(str(ev.user_id), str(ev.bot_id))
     base, configured = resolve_login_base()
+    if not base:
+        # 公网机器 + 没配 https 域名：宁可不发链接，也不把带凭据的明文 http 链接发出去
+        await send_text(
+            bot,
+            ev,
+            "❌ 本机只有公网地址，登录链接会以明文 http 发到公网（凭据可被链路上任何人看到），"
+            "已拒绝下发。\n请先把配置项「登录页地址」填成你的 https 域名（形如 https://ow.example.com），"
+            "再发一次「ow登录」；也可以直接发「ow扫码」。",
+        )
+        return
+    token = create_session(str(ev.user_id), str(ev.bot_id))
     url = build_login_url(base, token)
     ttl_min = max(1, int(int(cfg.get_config("login_ttl_seconds") or 600) // 60))
 

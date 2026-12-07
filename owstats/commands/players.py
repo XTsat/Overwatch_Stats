@@ -13,10 +13,10 @@ from gsuid_core.logger import logger
 from gsuid_core.models import Event
 from gsuid_core.sv import SV
 
-from .. import ai_limit
+from .. import ai_limit, violation
 from .. import config as cfg
 from ..args import extract_keywords, is_bnet, normalize_bnet, parse_int, tokenize
-from ..backend import resolve_backend_url
+from ..backend import resolve_backend_url, validate_image_bytes
 from ..context import (
     maintenance_message,
     mode_filter_message,
@@ -150,7 +150,15 @@ async def ow_match(bot: Bot, ev: Event):
             hero = token
     if index is not None:
         analyze = fields.get("analyze")
-        await _match_detail(bot, ev, index, hero, bnet_arg, analyze if isinstance(analyze, bool) else None)
+        await _match_detail(
+            bot,
+            ev,
+            index,
+            hero,
+            bnet_arg,
+            analyze if isinstance(analyze, bool) else None,
+            command="对局",
+        )
         return
     key = _hero_key(ev)
     if not hero:
@@ -182,12 +190,24 @@ async def _match_detail(
     bnet_arg: str,
     analyze: bool | None = None,
     show_all_heroes: bool = True,
+    command: str = "对局",
 ) -> None:
-    """单局详细：后端返回多张图片（JSON replies），逐张下载后发送。"""
-    # 这条路径不走 render()，维护模式必须自己拦（否则 ow封禁 时单局仍能查）
+    """单局详细：后端返回多张图片（JSON replies），逐张下载后发送。
+
+    ``command`` 只用于封禁判定：这条路径不走 ``render()``，维护模式与
+    ``ow封禁`` 都得自己拦（以前只拦了维护，管理员封了「单局」照样能查）。
+    """
     blocked = maintenance_message(ev)
     if blocked:
         await send_text(bot, ev, blocked)
+        return
+    banned, remain = violation.check_ban(ev, command)
+    if banned:
+        await send_text(
+            bot,
+            ev,
+            violation.BAN_MESSAGE.format(command=command, remain=violation.remain_text(remain)),
+        )
         return
     if index > 20:
         await send_text(bot, ev, "❌ 单局序号不能大于 20")
@@ -264,9 +284,30 @@ async def _post_json(url: str, payload: dict[str, Any]) -> dict[str, Any] | None
     return None
 
 
-async def _load_reply_image(item: Any) -> bytes | None:
-    """把后端 replies 里的一项解析成图片字节（base64 / 相对路径 / http）。"""
+def _same_origin(url: str, base: str) -> bool:
+    """``url`` 是不是后端自己（同 scheme + 主机 + 端口）。
 
+    ``replies`` 里的图片地址由后端（或冒充后端的一方）决定，不校验就变成一个
+    可被数据驱动的 SSRF 入口：插件会替它去 GET 任意地址（内网管理页、云元数据），
+    再把响应当成战绩图发进群。只放行「后端自己的地址」，其余一律不下手。
+    """
+    try:
+        target, origin = httpx.URL(url), httpx.URL(base)
+    except (TypeError, ValueError, httpx.InvalidURL):
+        # 拼不出来的地址一律按「不同源」处理，绝不拿它发请求
+        return False
+    return target.scheme == origin.scheme and target.host == origin.host and target.port == origin.port
+
+
+async def _load_reply_image(item: Any) -> bytes | None:
+    """把后端 replies 里的一项解析成图片字节（base64 / 相对路径 / 同源 http）。
+
+    三种来源都要过两关：
+
+    - **同源**：绝对 URL 只允许后端自己的地址（见 :func:`_same_origin`）；
+    - **魔数**：必须是真图片（见 :func:`backend.validate_image_bytes`），
+      否则会把 JSON / HTML 错误体当 ``.png`` 发给用户。
+    """
     raw = ""
     if isinstance(item, dict):
         if item.get("type") == "image":
@@ -280,25 +321,40 @@ async def _load_reply_image(item: Any) -> bytes | None:
         raw = str(item).strip()
     if not raw:
         return None
+
+    body: bytes | None = None
     try:
         if raw.startswith("base64://"):
-            return base64.b64decode(raw.replace("base64://", ""))
-        if raw.startswith("data:image") and "base64," in raw:
-            return base64.b64decode(raw.split("base64,", 1)[1])
-        if len(raw) > 100 and not raw.startswith(("http", "/")):
+            body = base64.b64decode(raw.replace("base64://", ""))
+        elif raw.startswith("data:image") and "base64," in raw:
+            body = base64.b64decode(raw.split("base64,", 1)[1])
+        elif len(raw) > 100 and not raw.startswith(("http", "/")):
             padded = raw + "=" * (-len(raw) % 4)
             try:
-                return base64.b64decode(padded)
+                body = base64.b64decode(padded)
             except Exception:  # noqa: BLE001 - 不是 base64 就按 URL 处理
-                pass
-        base = resolve_backend_url().rstrip("/").removesuffix("/api/v2")
-        url = raw if raw.startswith("http") else f"{base}{raw if raw.startswith('/') else '/' + raw}"
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.get(url)
-        return resp.content if resp.status_code == 200 else None
+                body = None
+        if body is None:
+            base = resolve_backend_url().rstrip("/").removesuffix("/api/v2")
+            url = raw if raw.startswith("http") else f"{base}{raw if raw.startswith('/') else '/' + raw}"
+            if not _same_origin(url, base):
+                logger.warning("[OverwatchStats] 单局图片地址不是后端自己的地址，已拒绝下载")
+                return None
+            # 不跟随重定向：跳一次就能绕过同源判断
+            async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client:
+                resp = await client.get(url)
+            if resp.status_code != 200:
+                return None
+            body = resp.content
     except Exception as exc:  # noqa: BLE001
         logger.error(f"[OverwatchStats] 单局图片解析失败: {exc}")
         return None
+
+    invalid = validate_image_bytes(body)
+    if invalid:
+        logger.error(f"[OverwatchStats] 单局图片校验失败（{invalid}），已丢弃")
+        return None
+    return body
 
 
 @sv_ow_match.on_command(
@@ -356,6 +412,7 @@ async def ow_match_detail(bot: Bot, ev: Event):
         bnet_arg,
         analyze if isinstance(analyze, bool) else None,
         show_all if isinstance(show_all, bool) else True,
+        command="单局",
     )
 
 

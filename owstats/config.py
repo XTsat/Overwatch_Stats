@@ -38,8 +38,9 @@ CONFIG_DEFAULT = {
     "login_url": GsStrConfig(
         "登录页地址",
         "对外提供登录页的地址，形如 https://ow.example.com。"
-        "留空则自动用 Core 的 HOST/PORT 并探测公网 IP；"
-        "反向代理或容器部署时填你的域名",
+        "留空则自动用 Core 的 HOST/PORT 并探测本机地址；"
+        "探测到的是公网 IP 时会拒绝下发登录链接（明文 http 带凭据，不能发到公网），"
+        "这种机器必须填 https 域名。反向代理或容器部署时也请填你的域名",
         "",
     ),
     "login_send_qr": GsBoolConfig(
@@ -149,7 +150,7 @@ CONFIG_DEFAULT = {
         "猜猜玩法使用的英雄立绘目录；留空则用插件内置素材",
         "",
     ),
-    "ow_esports_api_key": GsStrConfig("赛事接口 Key", "查赛事/皮肤时可能需要，可留空", ""),
+    "ow_esports_api_key": GsStrConfig("赛事接口 Key", "查赛事/皮肤时可能需要，可留空", "", secret=True),
 
     # ── 限流 ──────────────────────────────────────────────────
     "dashen_max_concurrent_requests": GsIntConfig("后端并发上限", "同时进行的上游请求数", 2),
