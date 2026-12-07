@@ -323,6 +323,15 @@ class DeployManager:
         except OSError as e:
             logger.debug(f"[OverwatchStats] 状态落盘失败: {e}")
 
+    def note_warning(self, message: str) -> None:
+        """记一条「不改变运行状态」的告警，`ow后端 状态` 的「最近错误」会显示它。
+
+        与 ``_set_state(STATE_FAILED, ...)`` 的区别：后端可能仍在正常服务
+        （典型：撤权写盘成功、但重启失败），不能把状态机打成失败。
+        """
+        self._last_error = str(message or "").strip()
+        self._persist_state()
+
     def resolve_base_url(self) -> str:
         """根据部署模式返回插件应使用的 base_url。
 

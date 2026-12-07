@@ -82,6 +82,7 @@ async def sync_backend_pool(*, restart_when_empty: bool = True, reason: str = ""
         ok, msg = config_writer.write_config(backend_dir, await manager.backend_config())
         if not ok:
             logger.error(f"[OverwatchStats] 账号池写入后端配置失败({reason}): {msg}")
+            manager.note_warning(f"账号池写入后端配置失败：{msg}")
             return f"写入后端配置失败：{msg}"
         if not pool_rows:
             return "库里还没有可用账号，后端继续用占位账号运行"
@@ -95,9 +96,14 @@ async def sync_backend_pool(*, restart_when_empty: bool = True, reason: str = ""
             if result.success:
                 return f"账号池已写入并重启后端（{len(pool_rows)} 个账号）"
             logger.warning(f"[OverwatchStats] 账号池写入成功但重启失败: {result.message}")
+            manager.note_warning(f"账号池已写入，但重启后端失败：{result.message}")
             return f"账号池已写入，但重启后端失败：{result.message}"
         logger.info(f"[OverwatchStats] 账号池已更新({reason})，{len(pool_rows)} 个账号，下次重启生效")
         return f"账号池已更新（{len(pool_rows)} 个账号），下次重启后端生效"
+
+
+# 退登 / 删号 / 解绑成功后附在回复末尾的那句（指令层与文案共用一份）
+REVOKE_TAIL = "（已从共享账号池撤下，正在重启后端使其失效）"
 
 
 def _config_text(backend_dir: Path) -> str:
@@ -163,6 +169,7 @@ async def revoke_backend_credentials(tokens: list[str], *, reason: str = "") -> 
         ok, msg = config_writer.write_config(backend_dir, await manager.backend_config())
         if not ok:
             logger.error(f"[OverwatchStats] 撤权写后端配置失败({reason}): {msg}")
+            manager.note_warning(f"撤权写后端配置失败：{msg}")
             return f"写入后端配置失败：{msg}"
         if not in_use:
             logger.info(f"[OverwatchStats] 账号池里本来就没有这些凭据({reason})，不重启后端")
@@ -172,6 +179,8 @@ async def revoke_backend_credentials(tokens: list[str], *, reason: str = "") -> 
         if result.success:
             return "已从共享账号池剔除该凭据并重启后端"
         logger.warning(f"[OverwatchStats] 撤权已写盘但重启失败: {result.message}")
+        # 用户已经收到「正在重启使其失效」，这里必须留下可查的记录，否则只躺在日志里
+        manager.note_warning(f"撤权后重启后端失败：{result.message}")
         return f"已从共享账号池剔除该凭据，但重启后端失败：{result.message}"
 
 
@@ -220,14 +229,58 @@ def schedule_pool_revoke(tokens: list[str], *, reason: str = "") -> bool:
     return True
 
 
-async def known_secrets() -> list[str]:
-    """当前实例里不该外发的明文值：池里所有大神 token + 赛事接口 Key。
+async def cancel_background_tasks() -> int:
+    """取消进行中的账号池后台任务（同步 / 撤权），返回取消数量。
 
-    给「转发后端日志到群」前的脱敏用（见 ``commands/admin.py`` 的 ``ow后端 日志``）。
-    现取现用，不读部署管理器的配置快照——否则刚登录写入的 token 会漏掉。
+    热重载与停机时必须先收：这些任务手里攥着**旧的** DeployManager，
+    在新实例起来之后再写一次 ``config.py``、再重启一次进程，
+    就会变成「两次重启 + 状态互相覆盖」。由 ``runtime.cleanup_manager()`` 调用。
+    """
+    tasks = [task for task in _background if not task.done()]
+    for task in tasks:
+        task.cancel()
+    if tasks:
+        await asyncio.gather(*tasks, return_exceptions=True)
+        logger.info(f"[OverwatchStats] 已取消 {len(tasks)} 个账号池后台任务")
+    return len(tasks)
+
+
+def _repo_url_secrets() -> list[str]:
+    """仓库地址里若内嵌了 ``user:token@``，把整条 URL 与 userinfo 段都算凭据。
+
+    git 报错常把整条 URL 打出来（``fatal: unable to access 'https://user:xxx@host/repo'``），
+    值替换只认「我们知道的字符串」，所以这里把两种形态都收进来。
+    """
+    raw = str(cfg.get_config("backend_repo_url") or "").strip()
+    if "://" not in raw or "@" not in raw.split("://", 1)[1].split("/", 1)[0]:
+        return []
+    userinfo = raw.split("://", 1)[1].split("@", 1)[0]
+    return [raw, userinfo] if userinfo else [raw]
+
+
+async def known_secrets() -> list[str]:
+    """当前实例里不该外发的明文值，供转发日志前脱敏用。
+
+    收三类：
+
+    1. **池里现有**的大神 token（现取现用，不读部署管理器的配置快照，
+       否则刚登录写入的会漏）；
+    2. **后端 ``config.py`` 里此刻还写着**的 token——撤权刚写完盘、进程还没重启的那个窗口里，
+       这些值已经不在库里了，但仍在文件里、也可能仍印在旧日志里；
+    3. 赛事接口 Key，以及仓库地址里内嵌的 ``user:token@``。
+
+    仍覆盖不到的：**已撤权且已从 config.py 移除**的历史 token——日志里若还留着它，
+    值是认不出来的（见 agent-docs/backend.md 的已知残留说明）。
     """
     values = [str(row.get("token") or "").strip() for row in await accounts.pool_accounts()]
+    manager = get_manager()
+    if manager is not None:
+        try:
+            values.extend(_config_tokens(Path(manager.backend_dir)))
+        except Exception as exc:  # noqa: BLE001 - 脱敏拿不到额外值也不该打断转发
+            logger.debug(f"[OverwatchStats] 读取后端配置里的 token 失败: {exc}")
     values.append(str(cfg.get_config("ow_esports_api_key") or "").strip())
+    values.extend(_repo_url_secrets())
     return [value for value in values if value]
 
 

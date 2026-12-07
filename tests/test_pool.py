@@ -16,12 +16,17 @@ from owstats.deploy import config_writer
 
 
 class _FakeManager:
-    """最小部署管理器：只提供 sync_backend_pool 用到的三个成员。"""
+    """最小部署管理器：只提供 sync_backend_pool 用到的成员。"""
 
     def __init__(self, backend_dir: Path, restart_ok: bool = True) -> None:
         self.backend_dir = backend_dir
         self.restart_calls = 0
         self._restart_ok = restart_ok
+        # 失败时 pool 会调 note_warning（写进「最近错误」），这里只记录
+        self.warnings: list[str] = []
+
+    def note_warning(self, message: str) -> None:
+        self.warnings.append(message)
 
     async def backend_config(self) -> dict[str, object]:
         return {}
@@ -152,3 +157,5 @@ def test_write_failure_is_reported(monkeypatch, backend_dir) -> None:
 
     assert "权限不足" in summary
     assert manager.restart_calls == 0
+    # 失败也要留下可查记录（`ow后端 状态` 的「最近错误」），不能只躺在日志里
+    assert manager.warnings and "权限不足" in manager.warnings[0]

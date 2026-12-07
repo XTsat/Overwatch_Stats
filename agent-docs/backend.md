@@ -97,6 +97,10 @@ git clone/pull（加速源） → 建 venv → pip install（镜像） → 写�
 
 登录链路走另一条：`sync_backend_pool()` 写完配置后用 `_config_tokens()`（`ast` 解析 `DASHEN_ACCOUNTS`）比对「写之前有哪些 token / 写之后剩哪些」，**只要少了就重启**——换号登录把旧 token 顶掉属于同一类撤权，不能等下次重启；纯新增账号不重启。
 
+**失败要留痕**：撤权 / 同步里写盘或重启失败时调 `manager.note_warning()`（不改状态机，只写进 `backend_state.json` 的 `last_error`），`ow后端 状态` 的「最近错误」能看到——否则用户已经收到「正在重启使其失效」，失败却只躺在日志里。
+
+**后台任务随卸载取消**：`schedule_pool_sync` / `schedule_pool_revoke` 的任务登记在 `pool._background`，由 `runtime.cleanup_manager()` 调 `pool.cancel_background_tasks()` 收掉。不取消的话，热重载后它们会攥着**旧的** DeployManager 再写一次配置、再重启一次进程（两次重启 + 状态覆盖）。
+
 ## 7. 反例
 
 ```python

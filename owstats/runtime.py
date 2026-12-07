@@ -48,13 +48,19 @@ async def init_manager() -> "DeployManager | None":
 async def cleanup_manager() -> None:
     """插件卸载时停掉后端进程与后台安装任务。"""
     global _manager
-    # 按需自动安装（autodeploy）的后台任务也归这里收，先取消再停进程
+    # 后台任务先取消再停进程：它们手里可能正握着这个 manager
     from .autodeploy import cancel_provisioning
+    from .pool import cancel_background_tasks
 
     try:
         await cancel_provisioning()
     except Exception as exc:  # noqa: BLE001 - 卸载路径不能抛
         logger.warning(f"[OverwatchStats] 取消后台安装任务失败: {exc}")
+    try:
+        # 账号池同步 / 撤权任务：不停的话热重载后它们会用旧 manager 再写一次配置、再重启一次
+        await cancel_background_tasks()
+    except Exception as exc:  # noqa: BLE001 - 卸载路径不能抛
+        logger.warning(f"[OverwatchStats] 取消账号池后台任务失败: {exc}")
     if _manager is None:
         return
     try:

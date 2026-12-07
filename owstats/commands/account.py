@@ -89,11 +89,11 @@ def _revoke_tail(token: str, *, reason: str) -> str:
     留在池里被用来查别人。这里排一个后台任务（重写配置 + 必要时重启后端），
     重启要几秒到几十秒，不能卡着这条回复。
     """
-    from ..pool import schedule_pool_revoke
+    from ..pool import REVOKE_TAIL, schedule_pool_revoke
 
     if not schedule_pool_revoke([token], reason=reason):
         return ""
-    return "（已从共享账号池撤下该凭据，后端重启后彻底失效）"
+    return REVOKE_TAIL
 
 
 async def _logout(bot: Bot, ev: Event, tokens: list[str]) -> None:

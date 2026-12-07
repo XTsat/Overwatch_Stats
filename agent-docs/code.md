@@ -79,6 +79,7 @@ grep -rnE '(^|[[:space:]])(import[[:space:]]+logging([[:space:],]|$)|from[[:spac
 
 - 子进程（git / pip / 起后端进程 / tail 日志）一律 `asyncio.create_subprocess_exec`，**禁止** `subprocess.run`、`os.system`。
 - 同步阻塞库（`playwright.sync_api`、大图 PIL 处理、同步文件遍历）走 `await asyncio.to_thread(...)`；现有写法见 `commands/qr.py`、`web/qr_login.py`。
+- 后台任务（`asyncio.create_task`）必须登记到一个模块级集合，并在关停钩子里取消：`autodeploy` 与 `pool` 各有 `cancel_*`，`runtime.cleanup_manager()` 统一调。否则热重载后旧任务会继续用**旧的**管理器对象写盘/起进程。
 - 等待用 `await asyncio.sleep(...)`，禁止 `time.sleep`。
 - 并发抓取用 `asyncio.gather`；抓取失败要逐项兜底，不让一个失败炸掉整批。
 - 长任务（出图、部署）必须有超时（`const.DEFAULT_TIMEOUT` 或显式传参），超时要把话讲给用户听，而不是静默挂住。
