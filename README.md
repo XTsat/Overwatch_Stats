@@ -365,6 +365,9 @@ ruff check .
 
 # 语法检查
 python -m compileall -q owstats
+
+# 类型检查（可选，需自行 pip install pyright；配置见 pyrightconfig.json）
+pyright
 ```
 
 目录结构：

@@ -1,0 +1,9 @@
+{
+  "include": ["owstats", "__init__.py"],
+  "exclude": ["**/__pycache__", ".runs", "worktrees"],
+  "pythonVersion": "3.10",
+  "typeCheckingMode": "basic",
+  "reportMissingImports": "none",
+  "reportMissingModuleSource": "none",
+  "reportMissingTypeStubs": "none"
+}

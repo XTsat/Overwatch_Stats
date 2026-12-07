@@ -23,6 +23,16 @@ python -m compileall -q owstats                # 语法 / 字节码
 python -m pytest tests -q                      # 离线单测
 ```
 
+类型检查**按需**（装了 pyright 才跑，不在三条必跑里；配置见仓库根 `pyrightconfig.json`）：
+
+```bash
+pyright                                        # 读 pyrightconfig.json，只查 owstats/ 与 __init__.py
+```
+
+宿主的 `gsuid_core` / `fastapi` / `playwright` 没装进当前解释器时，`reportMissingImports` 已在配置里关掉；
+此时 `owstats/accounts.py` 的 `class OverwatchAccount(BaseModel, table=True)` 会剩 2 条假阳性
+（宿主的 `__init_subclass__` 解析不到 `table=`）——在装了 `gsuid_core` 的环境里应降到 0 条。
+
 `tests/test_schema.py` 与 `tests/test_accounts.py` 需要真实 `sqlalchemy`（前者 import `owstats/schema.py`，
 后者 import `owstats/migrate.py`，两个模块顶部都 `from sqlalchemy import ...`）。环境里没有 sqlalchemy 时用
 `python -m pytest tests -q --ignore=tests/test_schema.py --ignore=tests/test_accounts.py` 跑其余用例，
@@ -36,6 +46,7 @@ python -m pytest tests -q                      # 离线单测
 - **函数签名全量注解**，包括 `-> None`；`async def` 与 `def` 分开想清楚（见 §4）。
 - 跨模块契约写具体类型：`-> tuple[str | None, str | None]`、`dict[str, bool]`、数据表列 `Optional[str]`。
 - `Any` 只出现在「后端 JSON」「宿主未标类型」这类无法静态描述的位置；用了就在相邻一条注释里说明为什么。
+- 「宿主未标类型」收在**一个**地方：`accounts._AccountRow`（`Protocol`）描述表行字段，`_rows()` 里 `cast` 一次，其余代码用属性访问。新增字段先加进这个 Protocol，别再往调用点上散 `getattr(row, "x", "")`——那是字段名写错也不会报的写法。
 - `# type: ignore` 只在**宿主类型声明与实际不符**时使用（例：`PageSchema(icon=...)`），同行注明原因；不用它压自己的类型错。
 - 私有函数 `_leading_underscore`；同一模块内的工具函数不上抬到上层模块，除非真的被两个指令用。
 

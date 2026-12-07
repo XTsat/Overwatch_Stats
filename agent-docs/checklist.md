@@ -39,5 +39,6 @@
 - [ ] 改了网页 → 路径带 `/overwatchstats/` 前缀、一次性 token 仍然一次性、写接口有身份校验、长任务没堵 HTTP 请求（[`web.md`](web.md)）
 - [ ] 发版 → 只改 `owstats/version.py` 并同步 `pyproject.toml` 与 README 版本字样，验证已跑，tag 另行授权（[`release.md`](release.md)）
 - [ ] 新加了数据目录 JSON → 走 `owstats/tinyjson.py`（按路径加锁 + pid/tid tmp + `os.replace`），不再手写 `_load/_save`；协程里的大块写盘用 `asyncio.to_thread`（[`code.md`](code.md)）
+- [ ] 碰了账号表行 → 字段进 `accounts._AccountRow`（`Protocol`），别在调用点散写 `getattr(row, "x", "")`；`pyright` 无新增报错（[`code.md`](code.md)）
 - [ ] 多会话并行 → 改共享文件前读过当前内容、只做定位式追加、没有覆盖他人条目
 - [ ] 首次进入项目 → 规范里的项目特定内容已回填，无残留占位

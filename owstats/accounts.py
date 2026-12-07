@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Protocol, cast
 
 from gsuid_core.logger import logger
 from gsuid_core.utils.database.base_models import BaseModel
@@ -98,34 +98,52 @@ class LoginSave:
         return self.replaced_role > 0
 
 
-def _is_default(row: Any) -> bool:
+class _AccountRow(Protocol):
+    """宿主表模型一行的「我们真正会读的字段」。
+
+    宿主的 ``select_rows`` 不标返回类型，以前这里全是 ``Any`` + ``getattr(row, "x", "")``：
+    字段名写错也不会报，只能靠人肉 review。这个 Protocol 把契约写下来，
+    ``_rows()`` 里 ``cast`` 一次，其余地方直接用属性访问。
+    """
+
+    id: int
+    user_id: str
+    bot_id: str
+    uid: Optional[str]
+    role_id: Optional[str]
+    token: Optional[str]
+
+
+def _is_default(row: _AccountRow) -> bool:
+    # is_default 是后补的列：老库补列窗口内可能还没有，保留 getattr 兜底
     return bool(getattr(row, "is_default", 0) or 0)
 
 
-def _sort(rows: list[Any]) -> list[Any]:
+def _sort(rows: list[_AccountRow]) -> list[_AccountRow]:
     """只按插入顺序（id）：默认标记变化不能影响列表顺序，否则序号会漂。"""
-    return sorted(rows, key=lambda row: getattr(row, "id", 0) or 0)
+    return sorted(rows, key=lambda row: row.id or 0)
 
 
-def _to_account(row: Any) -> Account:
-    raw_role = str(getattr(row, "role_id", "") or "").strip()
+def _to_account(row: _AccountRow) -> Account:
+    raw_role = str(row.role_id or "").strip()
     try:
         role_id = int(raw_role)
     except (TypeError, ValueError):
         role_id = 0
     return Account(
-        user_id=str(getattr(row, "user_id", "") or ""),
-        bot_id=str(getattr(row, "bot_id", "") or ""),
-        bnet_id=str(getattr(row, "uid", "") or "").strip(),
+        user_id=str(row.user_id or ""),
+        bot_id=str(row.bot_id or ""),
+        bnet_id=str(row.uid or "").strip(),
         role_id=role_id,
-        token=str(getattr(row, "token", "") or ""),
+        token=str(row.token or ""),
+        # note 同样是后补的列，保留 getattr 兜底
         note=str(getattr(row, "note", "") or ""),
         is_default=_is_default(row),
-        row_id=int(getattr(row, "id", 0) or 0),
+        row_id=int(row.id or 0),
     )
 
 
-async def _rows(user_id: str, bot_id: str) -> list[Any]:
+async def _rows(user_id: str, bot_id: str) -> list[_AccountRow]:
     if not user_id or not bot_id:
         return []
     try:
@@ -133,14 +151,14 @@ async def _rows(user_id: str, bot_id: str) -> list[Any]:
     except Exception as exc:  # noqa: BLE001 - 读库失败退化成空，不让指令崩
         logger.error(f"[OverwatchStats] 读取账号失败: {exc}")
         return []
-    return _sort(list(rows or []))
+    # 宿主没给行类型：在这里收口一次，之后全模块都用 _AccountRow
+    return _sort([cast(_AccountRow, row) for row in rows or []])
 
 
-async def _update_row(row: Any, **data: Any) -> None:
+async def _update_row(row: _AccountRow, **data: Any) -> None:
     """按主键改一行：``update_data`` 会改到该用户所有行，多账号表里等于数据事故。"""
-    row_id = getattr(row, "id", 0)
     await OverwatchAccount.update_data_by_xx(
-        {"user_id": str(getattr(row, "user_id", "")), "bot_id": str(getattr(row, "bot_id", "")), "id": row_id},
+        {"user_id": str(row.user_id), "bot_id": str(row.bot_id), "id": row.id},
         **data,
     )
 
@@ -181,11 +199,11 @@ async def add_bnet(user_id: str, bot_id: str, bnet_id: str) -> str:
     if not bnet:
         return "empty"
     rows = await _rows(user_id, bot_id)
-    if any(str(getattr(row, "uid", "") or "").strip() == bnet for row in rows):
+    if any(str(row.uid or "").strip() == bnet for row in rows):
         return "exists"
 
     has_default = any(_is_default(row) for row in rows)
-    empty = [row for row in rows if not str(getattr(row, "uid", "") or "").strip()]
+    empty = [row for row in rows if not str(row.uid or "").strip()]
     if len(empty) == 1:
         row = empty[0]
         becomes_default = (not has_default) or bool(int(getattr(row, "is_default", 0) or 0))
@@ -250,10 +268,10 @@ async def save_credential(
         )
         return LoginSave(created=True, bnet_id="", replaced_role=0)
 
-    old_role = str(getattr(current, "role_id", "") or "").strip()
+    old_role = str(current.role_id or "").strip()
     role_changed = old_role != str(role_id)
     replaced = int(old_role) if old_role.isdigit() and int(old_role) != role_id else 0
-    old_token = str(getattr(current, "token", "") or "").strip()
+    old_token = str(current.token or "").strip()
     # 换了 role_id 却没拿到新 token 时必须清掉旧 token：
     # 那是**另一个角色**的凭据，留着会让新角色拿旧 token 去签名，必然 401 / 查错人。
     kept_token = token if token else ("" if role_changed else old_token)
@@ -268,13 +286,13 @@ async def save_credential(
     for row in rows:
         if row is current:
             continue
-        if str(getattr(row, "role_id", "") or "").strip() != str(role_id):
+        if str(row.role_id or "").strip() != str(role_id):
             continue
         await _update_row(row, role_id="", token="", note="")
 
     return LoginSave(
         created=False,
-        bnet_id=str(getattr(current, "uid", "") or "").strip(),
+        bnet_id=str(current.uid or "").strip(),
         replaced_role=replaced,
     )
 
@@ -311,7 +329,7 @@ async def remove_account(user_id: str, bot_id: str, index: int | None = None) ->
         return None
 
     account = _to_account(target)
-    await OverwatchAccount.delete_row(user_id=user_id, bot_id=bot_id, id=getattr(target, "id", 0))
+    await OverwatchAccount.delete_row(user_id=user_id, bot_id=bot_id, id=target.id)
     if _is_default(target):
         rest = await _rows(user_id, bot_id)
         if rest:
