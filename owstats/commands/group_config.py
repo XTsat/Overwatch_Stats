@@ -6,14 +6,13 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 from gsuid_core.bot import Bot
-from gsuid_core.logger import logger
 from gsuid_core.models import Event
 from gsuid_core.sv import SV
 
+from .. import tinyjson
 from ..const import DATA_DIR
 from ..reply import send_text
 
@@ -36,25 +35,14 @@ def _load() -> dict[str, dict[str, bool]]:
     global _cache
     if _cache is not None:
         return _cache
-    try:
-        raw = GROUP_CONFIG_FILE.read_text(encoding="utf-8")
-        data = json.loads(raw)
-        _cache = data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        _cache = {}
+    _cache = tinyjson.load(GROUP_CONFIG_FILE)
     return _cache
 
 
 def _save(data: dict[str, dict[str, bool]]) -> None:
     global _cache
     _cache = data
-    try:
-        GROUP_CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
-        tmp = GROUP_CONFIG_FILE.with_name(f"{GROUP_CONFIG_FILE.name}.tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(GROUP_CONFIG_FILE)
-    except OSError as exc:
-        logger.warning(f"[OverwatchStats] 群配置落盘失败: {exc}")
+    tinyjson.save(GROUP_CONFIG_FILE, data)
 
 
 def get_group_option(group_id: str | None, key: str) -> bool:

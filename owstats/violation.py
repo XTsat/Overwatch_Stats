@@ -7,13 +7,13 @@
 
 from __future__ import annotations
 
-import json
 import time
 from pathlib import Path
 
 from gsuid_core.logger import logger
 from gsuid_core.models import Event
 
+from . import tinyjson
 from .const import DATA_DIR
 
 BAN_SECONDS = 12 * 3600
@@ -35,11 +35,12 @@ def _load() -> dict[str, int]:
     global _cache
     if _cache is not None:
         return _cache
+    data = tinyjson.load(BAN_FILE)
     try:
-        raw = BAN_FILE.read_text(encoding="utf-8")
-        data = json.loads(raw)
-        _cache = {str(k): int(v) for k, v in data.items()} if isinstance(data, dict) else {}
-    except (OSError, ValueError):
+        _cache = {str(k): int(v) for k, v in data.items()}
+    except (TypeError, ValueError):
+        # 手工改坏的戳（例如 "abc"）不能让整份封禁表失效，更不能把指令带崩
+        logger.warning("[OverwatchStats] 封禁记录里有非法时间戳，按空表处理")
         _cache = {}
     return _cache
 
@@ -47,13 +48,7 @@ def _load() -> dict[str, int]:
 def _save(bans: dict[str, int]) -> None:
     global _cache
     _cache = bans
-    try:
-        BAN_FILE.parent.mkdir(parents=True, exist_ok=True)
-        tmp = BAN_FILE.with_name(f"{BAN_FILE.name}.tmp")
-        tmp.write_text(json.dumps(bans, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(BAN_FILE)
-    except OSError as exc:
-        logger.warning(f"[OverwatchStats] 封禁记录落盘失败: {exc}")
+    tinyjson.save(BAN_FILE, bans)
 
 
 def _user_key(ev: Event) -> str:
