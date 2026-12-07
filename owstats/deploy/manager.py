@@ -13,7 +13,7 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional
+from typing import Optional
 
 from gsuid_core.logger import logger
 
@@ -56,58 +56,6 @@ def _load_state_payload(data_dir: Path) -> dict:
 def _load_state_hint(data_dir: Path) -> str:
     """读取上次部署结果（后端状态文案），读不到返回空串。"""
     return str(_load_state_payload(data_dir).get("ui_state") or "")
-
-
-def _config_value(config: Any, key: str, default: Any) -> Any:
-    """读一项 GsCore 模型配置的实际值。
-
-    命中的键返回 ``GsConfig``（值在 ``.data`` 里），缺键会按默认值造一个同类对象；
-    两种形态都要能取值，这里统一用 ``getattr(..., "data", default)``。
-    """
-    return getattr(config.get_config(key, default), "data", default)
-
-
-def read_core_ai_credentials() -> dict[str, str]:
-    """从 GsCore 的 AI 配置里取一套 OpenAI 兼容凭据。
-
-    GsCore 把模型凭据放在 ``data/ai_core/<provider>/<name>.json``，
-    这里只认 openai 那一套（后端 Overstats 走 OpenAI 兼容协议）。
-    取不到就返回空字典，由调用方决定是否保留用户手填的自定义接口。
-
-    **键名照 GsCore 的模型配置模板写**（``base_url`` / ``api_key`` / ``model_name``）：
-    写成 OpenAI SDK 那套 ``openai_api_base`` 会永远读不到值（``get_config`` 直接按
-    缺键返回默认值），表现为「开了共享凭据也没有锐评」而且日志里只有一句 debug。
-    """
-    try:
-        from gsuid_core.ai_core.configs.provider_config_manager import (
-            get_provider_config,
-            list_available_provider_configs,
-        )
-    except ImportError:
-        logger.debug("[OverwatchStats] 当前 GsCore 没有 AI 模块，跳过模型凭据解析")
-        return {}
-    try:
-        names = list_available_provider_configs("openai")
-    except Exception as e:  # noqa: BLE001 - AI 模块可选，失败即降级
-        logger.debug(f"[OverwatchStats] 读取 GsCore 模型列表失败: {e}")
-        return {}
-    for name in names:
-        try:
-            conf = get_provider_config("openai", name)
-            api_base = str(_config_value(conf, "base_url", "") or "").strip()
-            keys = _config_value(conf, "api_key", []) or []
-            model = str(_config_value(conf, "model_name", "") or "").strip()
-        except Exception as e:  # noqa: BLE001
-            logger.debug(f"[OverwatchStats] 读取模型 {name} 配置失败: {e}")
-            continue
-        api_key = str(keys[0]).strip() if keys else ""
-        if api_base and api_key and model:
-            return {
-                "analysis_base_url": api_base,
-                "analysis_api_key": api_key,
-                "analysis_model": model,
-            }
-    return {}
 
 
 # 读取文件尾部时单次最多读取的字节数（避免大日志文件整体载入内存）
@@ -393,29 +341,6 @@ class DeployManager:
         """获取额外的 pip 参数（插件配置项，可留空）。"""
         return str(self._config.get("pip_extra_args", "") or "").strip()
 
-    def _resolve_analysis_credentials(self) -> dict:
-        """把 GsCore 已配置的模型解析成后端需要的接口地址 / Key / 模型名。
-
-        AI 锐评**只**用 GsCore 的模型配置，插件不再提供自定义接口三元组：
-        同一份凭据让用户抄两遍没有意义，而且插件侧留一套就等于多一份泄漏面。
-        GsCore 没配模型时返回空字典，后端会退化成不带锐评出图。
-
-        **默认不共享**：读取 GsCore 的 api_key 并明文写进另一个子项目的
-        config.py 属于跨项目凭据外泄，必须由管理员显式打开
-        「共享 GsCore 模型凭据」才会生效。
-        """
-        if not bool(self._config.get("share_core_ai_credentials")):
-            logger.info("[OverwatchStats] 未开启「共享 GsCore 模型凭据」，AI 锐评不启用")
-            return {}
-        credentials = read_core_ai_credentials()
-        if not credentials:
-            logger.info("[OverwatchStats] 没有可用的 GsCore 模型配置，AI 锐评不启用")
-            return {}
-        logger.info(
-            f"[OverwatchStats] AI 锐评使用 GsCore 模型 {credentials.get('analysis_model')}"
-        )
-        return credentials
-
     async def refresh_accounts(self) -> list[dict]:
         """从数据库物化一份账号池快照，塞进内部 config 的 ``dashen_accounts``。
 
@@ -434,12 +359,13 @@ class DeployManager:
         return pool
 
     async def backend_config(self) -> dict:
-        """生成写入后端用的配置：账号池来自数据库，AI 锐评三元组来自 GsCore。"""
+        """生成写入后端用的配置：账号池来自数据库。
+
+        **不再包含任何模型凭据**：AI 锐评暂不支持，插件不把 GsCore 的
+        api_key 交给后端（见 ``config_writer`` 里 ``ANALYSIS_*`` 那段注释）。
+        """
         config = dict(self._config)
         config["dashen_accounts"] = await self.refresh_accounts()
-        credentials = self._resolve_analysis_credentials()
-        if credentials:
-            config.update(credentials)
         return config
 
     # ------------------------------------------------------------------ #

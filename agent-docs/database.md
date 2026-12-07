@@ -11,7 +11,6 @@
 |---|---|---|
 | 用户账号（战网 + 大神凭据） | `GsData.db` 的 `overwatchaccount` | **一行 = 一个账号**：`uid` 战网 ID、`role_id` / `token` 大神凭据、`is_default` 当前账号 |
 | 群级偏好（进度提示、回复 @） | `data/OverwatchStats/group_config.json` | 量小、读写频繁、管理员可直接看 |
-| 锐评每日计数 | `data/OverwatchStats/ai_review_usage.json` | 按天滚动，丢了不影响正确性 |
 | 部署状态 | `data/OverwatchStats/backend_state.json` | 排障用，随部署重写 |
 
 判断顺序：**用户级 → 数据库表；群级/瞬态 → 数据目录 JSON；插件级且全局唯一 → 配置项**。

@@ -57,7 +57,6 @@ OverwatchStats/            # 目录名 = 插件名 = Plugins(name=...)（改一�
 | `owstats/migrate.py` | 旧两表 → 账号表的一次性合并迁移 | 账号表结构 |
 | `owstats/pool.py` | 把数据库凭据物化成后端账号池（何时重启后端） | 登录链路 |
 | `owstats/tinyjson.py` | 数据目录小 JSON 的统一读写（按路径加锁、pid/tid tmp 名、`os.replace`） | 业务语义（谁存什么由调用方决定） |
-| `owstats/ai_limit.py` | 锐评每日限次（数据目录 JSON 计数） | 通用限流 |
 | `owstats/ai.py` | AI 知识与别名注册（指令清单、账号链路、限制说明）；工具的 `to_ai` 写在指令上，不在这里 | 第二套业务逻辑 |
 | `owstats/ai_tools.py` | 账号与绑定类 AI 工具（列表只读，切换 / 绑定需二次确认）；import 即注册 | 知识/别名、指令实现 |
 | `owstats/violation.py` | 违规封禁保险（手动标记后禁用该指令 12 小时） | 自动风控 |
@@ -83,7 +82,7 @@ commands/  web/  help/  admin_models.py
         │   ▼        ▼
         │  autodeploy.py  deploy/
         ▼            │
-  backend.py  accounts.py  migrate.py  reply.py  args.py  ai_limit.py  violation.py
+  backend.py  accounts.py  migrate.py  reply.py  args.py  tinyjson.py  violation.py
         │
         ▼
      config.py   const.py   net.py

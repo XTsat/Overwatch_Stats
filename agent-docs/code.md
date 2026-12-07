@@ -95,7 +95,7 @@ grep -rnE '(^|[[:space:]])(import[[:space:]]+logging([[:space:],]|$)|from[[:spac
 - 文本 IO 统一 `encoding="utf-8"`；**用户数据与生成的配置文件**一律「先写临时文件再 `replace`」（`deploy/manager.py` 的状态文件 / `deploy/config_writer.py` 的后端 `config.py`），半截 JSON 或截断的 Python 会让下次启动读崩。可由内容重建的滚动日志不必原子写。
 - 数据目录里的**小 JSON**（群配置 / 违规封禁）统一走 `owstats/tinyjson.py`：按路径加锁 + 带 pid/tid 的 tmp 名 + `os.replace`。不要再手写第五份 `_load/_save`——固定 `.tmp` 名一旦被 `to_thread` 调用就会两个线程互相截断。
 - 用户数据只落 `const.DATA_DIR`（`data/OverwatchStats/`）与 `GsData.db`，**禁止**写插件目录。
-- 小偏好（群配置、限次计数）用 JSON；跨平台、跨 Bot 的用户数据用数据库表（见 [`database.md`](database.md)）。
+- 小偏好（群配置、偏好开关）用 JSON；跨平台、跨 Bot 的用户数据用数据库表（见 [`database.md`](database.md)）。
 - 临时图片落 `const.TEMP_DIR`，不落系统临时目录（排查时要能找得到）。
 
 ## 7. 文案与交互

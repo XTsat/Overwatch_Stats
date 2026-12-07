@@ -58,7 +58,7 @@ git clone/pull（加速源） → 建 venv → pip install（镜像） → 写�
 |---|---|---|
 | `git_ops.py` | clone / pull / 版本探测 | 全部 `create_subprocess_exec`，异步；复用 Core 的 Git 镜像源 |
 | `venv_ops.py` | 建 venv、装依赖 | 异步子进程；`pip_index_url` / `pip_extra_args` 来自配置 |
-| `config_writer.py` | 生成后端 `config.py`（账号池、模型凭据） | **先 `compile()` 校验语法，再 `.tmp` → `replace`**：截断或语法错都会让后端起不来；凭据从数据库与 Core AI 配置取，不打印 |
+| `config_writer.py` | 生成后端 `config.py`（账号池；`ANALYSIS_*` 恒为空串，**不写任何模型凭据**） | **先 `compile()` 校验语法，再 `.tmp` → `replace`**：截断或语法错都会让后端起不来；账号凭据从数据库取，不打印 |
 | `process_runner.py` | 起 / 停 / 重启后端进程、`/healthz` 轮询、日志 tail | 只能有一个进程实例；停要等退出，超时才 kill |
 | `manager.py` | 编排以上步骤、状态持久化（`backend_state.json`）、模式判定 | 对指令层只暴露 `deploy/start/stop/restart/update/status`；状态文案只从 `ui_state` / `last_failure()` 读 |
 | `uninstaller.py` | 卸载后端目录 | 只删 `data/OverwatchStats/backend/`，不碰插件目录与数据库 |

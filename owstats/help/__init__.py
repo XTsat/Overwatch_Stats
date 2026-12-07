@@ -152,5 +152,4 @@ def _register_backup_hints(register: Callable[..., object]) -> None:
     register(PLUGIN_NAME, DATA_DIR / "browser_profiles", "regenerable", "扫码登录的临时浏览器目录，用完即删")
     register(PLUGIN_NAME, DATA_DIR / "temp", "regenerable", "临时图片与登录二维码，启动时自动清理")
     register(PLUGIN_NAME, DATA_DIR / "backend_state.json", "regenerable", "上次部署结果，重新部署后自动重建")
-    register(PLUGIN_NAME, DATA_DIR / "ai_review_usage.json", "regenerable", "AI 锐评的每日次数计数，丢了只是重算限额")
     register(PLUGIN_NAME, DATA_DIR / "violation_bans.json", "regenerable", "违规封禁记录，12 小时后本来就会过期")

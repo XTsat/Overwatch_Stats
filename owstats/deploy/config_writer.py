@@ -77,14 +77,14 @@ DASHEN_HISTORY_START_SEASON = {dashen_history_start_season}
 OW_HERO_LEADERBOARD_CN_SEASON = {ow_hero_leaderboard_cn_season}
 
 # ======================= Match Analysis ====================== #
-# 凭据来自 GsCore 已配置的模型（openai 兼容那一套），插件不再单独存一份。
-ANALYSIS_BASE_URL = {analysis_base_url!r}
-ANALYSIS_API_KEY = {analysis_api_key!r}
-ANALYSIS_PROXY = {analysis_proxy!r}
-
-ANALYSIS_OPENAI_MODEL = {analysis_model!r}
-
-ANALYSIS_PERSONA_PROMPT = {persona_prompt!r}
+# AI 锐评**暂不支持**：插件不再把模型凭据（尤其是 GsCore 的 api_key）写进这个文件。
+# 这几项保留为空串，只是为了让上游按名字导入时不炸、行为退化成「不带点评出图」；
+# 重新接入时改为「插件侧生成点评」或「本机回环代理」，都不会再落明文密钥。
+ANALYSIS_BASE_URL = ""
+ANALYSIS_API_KEY = ""
+ANALYSIS_PROXY = ""
+ANALYSIS_OPENAI_MODEL = ""
+ANALYSIS_PERSONA_PROMPT = ""
 '''
 
 
@@ -270,10 +270,6 @@ def generate_config(config: dict) -> str:
 
     dashen_proxy = resolve_proxy(str(config.get("dashen_international_proxy", "") or ""))
     ow_esports_api_key = str(config.get("ow_esports_api_key", "") or "")
-    analysis_base_url = str(config.get("analysis_base_url", "") or "")
-    analysis_api_key = str(config.get("analysis_api_key", "") or "")
-    analysis_model = str(config.get("analysis_model", "") or "")
-    persona_prompt = str(config.get("analysis_persona_prompt", "") or "")
 
     # 其余可调项（回退到上游默认值）
     use_stream_response = bool(config.get("use_stream_response", True))
@@ -286,8 +282,6 @@ def generate_config(config: dict) -> str:
     dashen_current_season = int(config.get("dashen_current_season", 24) or 24)
     dashen_history_start_season = int(config.get("dashen_history_start_season", 15) or 15)
     ow_hero_leaderboard_cn_season = int(config.get("ow_hero_leaderboard_cn_season", 4) or 4)
-    # AI 锐评的出口跟随同一套代理规则
-    analysis_proxy = resolve_proxy()
 
     return _CONFIG_TEMPLATE.format(
         host=host,
@@ -297,10 +291,6 @@ def generate_config(config: dict) -> str:
         server=server,
         dashen_proxy=dashen_proxy,
         ow_esports_api_key=ow_esports_api_key,
-        analysis_base_url=analysis_base_url,
-        analysis_api_key=analysis_api_key,
-        analysis_model=analysis_model,
-        persona_prompt=persona_prompt,
         use_stream_response=use_stream_response,
         enable_database_write=enable_database_write,
         dashen_account_max_rps=dashen_account_max_rps,
@@ -311,7 +301,6 @@ def generate_config(config: dict) -> str:
         dashen_current_season=dashen_current_season,
         dashen_history_start_season=dashen_history_start_season,
         ow_hero_leaderboard_cn_season=ow_hero_leaderboard_cn_season,
-        analysis_proxy=analysis_proxy,
     )
 
 

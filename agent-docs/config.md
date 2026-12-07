@@ -38,7 +38,7 @@ GsCore 还提供 `GsButtonConfig`（按钮回调）、`GsDivider`（分割线）
 
 ## 3. 页面排版约定（与其它 Gs 插件一致）
 
-- **平铺**，按「填了就生效」的顺序排：登录 → 后端/部署 → 输出 → 查询参数与赛季 → AI 锐评 → 高级（代理、备用地址、日志） → 订阅 → 维护与白名单（顺序即 `CONFIG_DEFAULT` 的书写顺序）。标题即分组，**不加 `GsDivider`**。
+- **平铺**，按「填了就生效」的顺序排：登录 → 后端/部署 → 输出 → 查询参数与赛季 → 限流 → 网络与备用地址 → 订阅 → 维护与白名单（顺序即 `CONFIG_DEFAULT` 的书写顺序）。标题即分组，**不加 `GsDivider`**。
 - **不放按钮**：一键安装、检查状态这类动作交给指令（`ow后端 部署` / `ow后端 状态`），配置页只承载「设置」。
 - **敏感项必须 `secret=True`**：本项目现在的凭据（token / role_id）都在数据库里、不进配置，所以当前**没有** `secret=True` 的项；将来一旦往配置里加 token / 密码 / api_key，必须 `secret=True`，且记住掩码只影响展示、落盘仍是明文 JSON——日志里同样不能打印。
 - 下拉项用 `options=[...]`（如 `progress_style` 的 `emoji/text/none`），不要留自由文本让用户猜。
@@ -48,7 +48,6 @@ GsCore 还提供 `GsButtonConfig`（按钮回调）、`GsDivider`（分割线）
 
 | 能力 | 用谁的配置 | 插件侧做法 |
 |---|---|---|
-| 模型凭据（AI 锐评） | Core 的 AI 配置（`data/ai_core/<provider>/`） | `deploy/manager.py` 直接读 Core 的 provider 配置 |
 | HTTP(S) 代理 | Core 的 WebFetch 代理 | `net.py`：Core 代理 → 环境变量 → 直连 |
 | Git 加速 | Core 的「Git 镜像源」 | `deploy/git_ops.py` 读取，没配时用内置公共前缀 |
 
@@ -57,7 +56,7 @@ GsCore 还提供 `GsButtonConfig`（按钮回调）、`GsDivider`（分割线）
 ## 5. 新增配置项：三处同步
 
 1. `CONFIG_DEFAULT` 加条目（标题、说明、默认值、约束）；
-2. 代码里的读取点用 `cfg.get_config("key")`，并对非法值给回退（`int(x or 默认)` + 范围钳制，见 `ai_limit._today_key`、`subscribe._push_hour`）；
+2. 代码里的读取点用 `cfg.get_config("key")`，并对非法值给回退（`int(x or 默认)` + 范围钳制，见 `subscribe._push_hour`、`config.dashen_*` 的钳制）；
 3. `README.md` 的配置表加一行（默认值要与代码一致）。
 
 其中 README 只收「必填 + 用户会主动改」的项（尺度见 [`readme.md`](readme.md)），纯内部/自动推断项不进 README，但**配置项自带的说明必须写清**——那是用户在配置页上唯一能看到的解释。引用配置项时统一写「中文名（`key`）」，中文名取配置项的标题（不是说明），见 [`readme.md`](readme.md) §4。
@@ -78,7 +77,7 @@ GsCore 还提供 `GsButtonConfig`（按钮回调）、`GsDivider`（分割线）
 if used >= 3:
 
 # ✅ 配置项 + 回退
-limit = int(cfg.get_config("ai_review_daily_limit") or 3)
+limit = int(cfg.get_config("dashen_max_concurrent_requests") or 2)
 
 # ❌ 配置页加分割线与按钮，和别的 Gs 插件风格不一致
 GsDivider(), GsButtonConfig("一键部署", ...)

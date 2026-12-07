@@ -22,6 +22,9 @@ KEYWORD_MAP: dict[str, dict[str, object]] = {
     "英杰": {"mmr": "Champion"},
     "开放": {"lb_mode": "open"},
     "预设": {"lb_mode": "preset"},
+    # AI 锐评暂不支持（见 commands/players.py 的 REVIEW_UNSUPPORTED_NOTICE）。
+    # 关键词**必须留着**：不认得的话「锐评开」会被当成英雄名 / 战网 ID 被静默丢弃，
+    # 用户只会觉得指令失灵；认出来才能回一句「暂不支持」。
     "锐评": {"analyze": True},
     "锐评开": {"analyze": True},
     "锐评关": {"analyze": False},

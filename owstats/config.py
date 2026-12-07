@@ -89,12 +89,6 @@ CONFIG_DEFAULT = {
         "开启后管理员/白名单发查询时也可自动安装（普通用户始终不会触发下载）",
         False,
     ),
-    "share_core_ai_credentials": GsBoolConfig(
-        "共享 GsCore 模型凭据",
-        "开启后把 GsCore 的 OpenAI 兼容地址与 api_key 明文写入后端配置以启用 AI 锐评；"
-        "默认关闭，避免把本实例的密钥交给外部子项目",
-        False,
-    ),
     "backend_python": GsStrConfig(
         "后端 Python 解释器",
         "留空则用当前 GsCore 的 Python；单独指定可避免依赖冲突",
@@ -159,17 +153,6 @@ CONFIG_DEFAULT = {
     ),
     "dashen_account_max_requests_per_second": GsIntConfig("单账号每秒请求上限", "同一大神账号每窗口允许的请求数", 5),
     "dashen_account_failure_cooldown_seconds": GsIntConfig("失败后冷却（秒）", "上游失败后该账号暂停多久", 60),
-
-    # ── AI 锐评 ───────────────────────────────────────────────
-    "ai_review_auto_enabled": GsBoolConfig("默认就带锐评", "不开则只在用户显式要求时加点评", False),
-    "analysis_persona_prompt": GsStrConfig(
-        "点评人设",
-        "控制锐评的语气与立场；越具体越稳定",
-        "请保持客观中立，拒绝一味夸奖：亮点讲清楚，问题直接指出，并给一条可执行的改进建议。",
-    ),
-    "ai_review_limit_enabled": GsBoolConfig("限制每日次数", "按用户统计，防止刷接口", True),
-    "ai_review_daily_limit": GsIntConfig("每天最多几次", "超过后当天不再生成锐评", 3),
-    "ai_review_reset_hour": GsIntConfig("次数几点重置", "0-23，默认凌晨 4 点", 4, max_value=23),
 
     # ── 网络 ──────────────────────────────────────────────────
     "dashen_international_proxy": GsStrConfig(

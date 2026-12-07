@@ -13,8 +13,7 @@ from gsuid_core.logger import logger
 from gsuid_core.models import Event
 from gsuid_core.sv import SV
 
-from .. import ai_limit, violation
-from .. import config as cfg
+from .. import violation
 from ..args import extract_keywords, is_bnet, normalize_bnet, parse_int, tokenize
 from ..backend import resolve_backend_url, validate_image_bytes
 from ..context import (
@@ -24,12 +23,19 @@ from ..context import (
     resolve_pair_targets,
     resolve_target,
     send_progress,
-    user_is_privileged,
 )
 from ..reply import send_image, send_text
 
 sv_ow_player = SV("ow玩家数据", priority=5)
 sv_ow_match = SV("ow对局", priority=5)
+
+# AI 锐评**暂不支持**：插件不再把 GsCore 的模型凭据交给后端（见 config_writer 的
+# ANALYSIS_* 注释）。锐评关键词照旧解析——否则「锐评开」会被当成英雄名或战网 ID——
+# 但只回一句说明，照样出图。
+REVIEW_UNSUPPORTED_NOTICE = (
+    "ℹ️ AI 锐评暂不支持：插件不再把模型凭据交给后端，本次只出战绩图。"
+    "点评会随后端重构另外接入。"
+)
 
 # 「对局 <英雄> <序号>」的英雄上下文，5 分钟内有效，纯内存
 _hero_context: dict[str, tuple[str, float]] = {}
@@ -149,15 +155,14 @@ async def ow_match(bot: Bot, ev: Event):
         elif not hero:
             hero = token
     if index is not None:
-        analyze = fields.get("analyze")
         await _match_detail(
             bot,
             ev,
             index,
             hero,
             bnet_arg,
-            analyze if isinstance(analyze, bool) else None,
             command="对局",
+            wants_analyze=bool(fields.get("analyze")),
         )
         return
     key = _hero_key(ev)
@@ -188,14 +193,15 @@ async def _match_detail(
     index: int,
     hero: str,
     bnet_arg: str,
-    analyze: bool | None = None,
     show_all_heroes: bool = True,
     command: str = "对局",
+    wants_analyze: bool = False,
 ) -> None:
     """单局详细：后端返回多张图片（JSON replies），逐张下载后发送。
 
     ``command`` 只用于封禁判定：这条路径不走 ``render()``，维护模式与
     ``ow封禁`` 都得自己拦（以前只拦了维护，管理员封了「单局」照样能查）。
+    ``wants_analyze`` 只用来回一句「AI 锐评暂不支持」：请求里恒发 ``analyze=False``。
     """
     blocked = maintenance_message(ev)
     if blocked:
@@ -219,17 +225,8 @@ async def _match_detail(
         return
     if not hero:
         hero = _get_hero(ev)
-    want_analyze = (
-        analyze
-        if analyze is not None
-        else bool(cfg.get_config("ai_review_auto_enabled")) or user_is_privileged(ev)
-    )
-    # 锐评消耗模型额度：按用户限次，用完了这次就只出图（管理员与白名单豁免）
-    allow_analyze = want_analyze
-    if want_analyze and not user_is_privileged(ev):
-        allow_analyze, used, limit = ai_limit.check_and_consume(ev)
-        if not allow_analyze:
-            await send_text(bot, ev, f"ℹ️ 今日 AI 锐评次数已用完（{used}/{limit}），本次只出图不点评")
+    if wants_analyze:
+        await send_text(bot, ev, REVIEW_UNSUPPORTED_NOTICE)
     payload: dict[str, Any] = {
         "bnet_id": target,
         "index": str(index),
@@ -237,7 +234,8 @@ async def _match_detail(
         "include_fight": True,
         "include_previous_season": True,
         "show_all_heroes": show_all_heroes,
-        "analyze": allow_analyze,
+        # 恒为 False：后端拿到 False 就不会调模型，也就不需要任何模型凭据
+        "analyze": False,
     }
     if hero:
         payload["hero"] = hero
@@ -360,14 +358,15 @@ async def _load_reply_image(item: Any) -> bytes | None:
 @sv_ow_match.on_command(
     "单局",
     block=True,
-    to_ai="""查询最近对局里第 N 局的详细战绩（多张图：数据、英雄、团战），可带 AI 锐评开关。
-用户问「第 3 局详细数据」「把刚才那局展开看看」「这局谁打得好」时调用。
+    to_ai="""查询最近对局里第 N 局的详细战绩（多张图：数据、英雄、团战）。
+用户问「第 3 局详细数据」「把刚才那局展开看看」时调用。
 会生成多张图片资源，需要你立刻发给用户。
 
 Args:
-    text: 可组合的空白分隔参数：[序号 1-20] [英雄名] [锐评开/锐评关] [全员关]；
-          例如 "3"、"2 猎空 锐评开"；序号默认 1。
-          锐评按用户每天限次，次数用完会只出图不点评。
+    text: 可组合的空白分隔参数：[序号 1-20] [英雄名] [全员关]；
+          例如 "3"、"2 猎空"；序号默认 1。
+
+注意：AI 锐评**暂不支持**。用户提到「锐评」就说明这一点，不要承诺会有点评。
 """,
     timeout=900,
     background=True,
@@ -402,7 +401,6 @@ async def ow_match_detail(bot: Bot, ev: Event):
             hero = token
     if index <= 0:
         index = 1
-    analyze = fields.get("analyze")
     show_all = fields.get("show_all_heroes")
     await _match_detail(
         bot,
@@ -410,9 +408,9 @@ async def ow_match_detail(bot: Bot, ev: Event):
         index,
         hero,
         bnet_arg,
-        analyze if isinstance(analyze, bool) else None,
         show_all if isinstance(show_all, bool) else True,
         command="单局",
+        wants_analyze=bool(fields.get("analyze")),
     )
 
 
