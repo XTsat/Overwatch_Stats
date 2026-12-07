@@ -38,6 +38,7 @@ Content-Type: application/json     body = {} 或业务参数
 2. 「备用后端地址」（每行一个，**不设数量上限**，由 `backend.candidate_urls()` 去重保序）在主地址**连接失败**时按序切换；**业务错误不切换**（换台机器也还是那个业务错误，白等 600s ×N）。
 3. 瞬时错误（502/503/504/408/429 或 `error=internal_error|timeout`）重试 1 次、间隔 10s。
 4. 白名单用户可走「单独后端」（`privileged_backend_*`），限流互不影响。
+5. **图片回传地址只认我们自己的 host**：`/dashen-match/detail/replies` 的 `replies[]` 既可能给相对路径，也可能给**绝对 URL**（后端自报地址）。`commands/players.py::_to_backend_url` 一律**只取 path + query 重拼到 `resolve_backend_url()`**——既关掉「按后端数据 GET 任意地址」的 SSRF，也不会因为反代里后端报的是容器 IP、或用户填的是备用地址而整张图丢掉。
 
 ## 4. 错误码 → 用户文案
 

@@ -282,19 +282,30 @@ async def _post_json(url: str, payload: dict[str, Any]) -> dict[str, Any] | None
     return None
 
 
-def _same_origin(url: str, base: str) -> bool:
-    """``url`` 是不是后端自己（同 scheme + 主机 + 端口）。
+def _to_backend_url(raw: str, base: str) -> str | None:
+    """把 replies 里的地址归一成「后端自己的地址」；解析不出来返回 ``None``。
 
-    ``replies`` 里的图片地址由后端（或冒充后端的一方）决定，不校验就变成一个
-    可被数据驱动的 SSRF 入口：插件会替它去 GET 任意地址（内网管理页、云元数据），
-    再把响应当成战绩图发进群。只放行「后端自己的地址」，其余一律不下手。
+    相对路径直接拼 ``base``；**绝对 URL 只取 path + query 重拼到 base 上**：
+
+    - 关掉 SSRF：host 永远是我们在配置里填的那个，后端数据指哪儿都跳不出去
+      （否则就是一个可被后端驱动的 GET：内网管理页、云元数据都能被当图拉回来）；
+    - 同时解决兼容性：后端的自报地址未必可达（反代后面它可能报容器 IP，
+      或用户填的是备用地址），照原样 GET 会超时/404，把图整张丢掉。
     """
-    try:
-        target, origin = httpx.URL(url), httpx.URL(base)
-    except (TypeError, ValueError, httpx.InvalidURL):
-        # 拼不出来的地址一律按「不同源」处理，绝不拿它发请求
-        return False
-    return target.scheme == origin.scheme and target.host == origin.host and target.port == origin.port
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    if text.startswith(("http://", "https://")):
+        try:
+            parsed = httpx.URL(text)
+        except (TypeError, ValueError, httpx.InvalidURL):
+            return None
+        if not parsed.host:
+            return None
+        # URL.query 是 bytes，直接 str() 会得到 "b'...'"，必须 decode
+        query = parsed.query.decode("utf-8", "replace")
+        return f"{base}{parsed.path or '/'}" + (f"?{query}" if query else "")
+    return f"{base}{text if text.startswith('/') else '/' + text}"
 
 
 async def _load_reply_image(item: Any) -> bytes | None:
@@ -334,11 +345,11 @@ async def _load_reply_image(item: Any) -> bytes | None:
                 body = None
         if body is None:
             base = resolve_backend_url().rstrip("/").removesuffix("/api/v2")
-            url = raw if raw.startswith("http") else f"{base}{raw if raw.startswith('/') else '/' + raw}"
-            if not _same_origin(url, base):
-                logger.warning("[OverwatchStats] 单局图片地址不是后端自己的地址，已拒绝下载")
+            url = _to_backend_url(raw, base)
+            if url is None:
+                logger.warning("[OverwatchStats] 单局图片地址无法解析，已跳过")
                 return None
-            # 不跟随重定向：跳一次就能绕过同源判断
+            # 不跟随重定向：跳一次就能绕过 host 归一
             async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client:
                 resp = await client.get(url)
             if resp.status_code != 200:
