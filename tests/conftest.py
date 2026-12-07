@@ -248,7 +248,7 @@ class _FakeRow:
 
 @pytest.fixture()
 def fake_table(monkeypatch):
-    """把表模型换成内存实现，支持 select_rows / insert_data / update_data_by_xx / delete_row / get_all_data。
+    """把表模型换成内存实现，支持 select_rows / insert_data / full_insert_data / update_data_by_xx / delete_row / get_all_data。
 
     只用列名做等值过滤，足以覆盖本插件所有读写路径；返回行列表，供断言检查。
     """
@@ -263,6 +263,10 @@ def fake_table(monkeypatch):
 
         async def _insert_data(user_id, bot_id, **data):
             rows.append(_FakeRow(id=len(rows) + 1, user_id=str(user_id), bot_id=str(bot_id), **data))
+            return 0
+
+        async def _full_insert_data(**data):
+            rows.append(_FakeRow(id=len(rows) + 1, **data))
             return 0
 
         async def _update_data_by_xx(by, **data):
@@ -283,6 +287,7 @@ def fake_table(monkeypatch):
         for name, fn in (
             ("select_rows", _select_rows),
             ("insert_data", _insert_data),
+            ("full_insert_data", _full_insert_data),
             ("update_data_by_xx", _update_data_by_xx),
             ("delete_row", _delete_row),
             ("get_all_data", _get_all_data),

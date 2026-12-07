@@ -109,6 +109,56 @@ def _cancel_browser_sessions(user_id: str) -> None:
                     pass
 
 
+def cancel_all_login_sessions(timeout: float = 5.0) -> int:
+    """停机 / 热重载前收掉所有进行中的登录会话（后台线程 + 它开着的 Chromium）。
+
+    扫码 / 代填密码的会话各自跑一个后台线程，线程里开着无头 Chromium。Core 停掉时
+    这些线程是 daemon，解释器退出会把它们掐死，**但 Chromium 子进程不会**——它们
+    变成孤儿继续占内存（每个 200~400MB），重载几次就能把机器吃满。
+    所以这里先把会话全部 ``cancel()``，再等线程自己退出：线程的 finally 负责关浏览器、
+    删掉本次的临时配置目录。
+
+    Args:
+        timeout: 等所有线程退出的总时长（秒）；超时的交给进程退出处理。
+
+    Returns:
+        实际被取消的会话数。
+    """
+    from .pwd_login import _sessions as pwd_sessions
+    from .qr_login import _web_sessions as qr_sessions
+
+    cancelled = 0
+    threads: list[Any] = []
+    for store in (pwd_sessions, qr_sessions):
+        for key in list(store.keys()):
+            session = store.pop(key, None)
+            thread = getattr(session, "_thread", None)
+            if thread is not None:
+                threads.append(thread)
+            cancel = getattr(session, "cancel", None)
+            if not callable(cancel):
+                continue
+            try:
+                cancel()
+                cancelled += 1
+            except Exception as exc:  # noqa: BLE001 - 停机路径不能因为一个会话失败就放弃
+                logger.warning(f"[OverwatchStats] 取消登录会话失败: {exc}")
+    _sessions.clear()
+
+    deadline = time.monotonic() + max(0.0, timeout)
+    for thread in threads:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        try:
+            thread.join(remaining)
+        except RuntimeError as exc:  # 没起过 / 自己 join 自己
+            logger.debug(f"[OverwatchStats] 等待登录线程退出失败: {exc}")
+    if cancelled:
+        logger.info(f"[OverwatchStats] 停机清理：已取消 {cancelled} 个进行中的登录会话")
+    return cancelled
+
+
 def start_allowed(key: str) -> tuple[bool, str]:
     """登录入口频控（发链接 / 起浏览器共用同一份计数）。"""
     return _START_LIMITER.allow(key)

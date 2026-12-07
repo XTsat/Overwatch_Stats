@@ -6,6 +6,7 @@ GsCore 的插件是 import 即注册，没有「插件实例」；需要跨命�
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING
 
 from gsuid_core.logger import logger
@@ -63,10 +64,26 @@ async def cleanup_manager() -> None:
     _manager = None
 
 
-# 注册关停钩子：Core 停机 / 插件热重载时必须停掉自托管后端子进程，
-# 否则它会继续占着 18081 端口一直跑（孤儿进程），下次启动反而绑定失败。
+async def cancel_login_sessions() -> int:
+    """收掉进行中的登录会话（后台线程 + Chromium），返回取消数量。
+
+    join 线程是阻塞操作，扔到线程里跑，别卡住事件循环。
+    """
+    from .web.login import cancel_all_login_sessions
+
+    return await asyncio.to_thread(cancel_all_login_sessions)
+
+
+# 注册关停钩子：Core 停机 / 插件热重载时必须停掉
+# - 自托管后端子进程：否则它继续占着 18081 端口一直跑（孤儿进程），下次启动反而绑定失败；
+# - 登录用的后台线程与它们开的 Chromium：daemon 线程会被退出掐死，但浏览器子进程
+#   不会，每重载一次就多几个 200~400MB 的孤儿进程。
 @on_core_shutdown(priority=10)
 async def _shutdown_cleanup() -> None:
+    try:
+        await cancel_login_sessions()
+    except Exception as exc:  # noqa: BLE001 - 停机路径不能抛
+        logger.warning(f"[OverwatchStats] 清理登录会话失败: {exc}")
     await cleanup_manager()
 
 

@@ -61,11 +61,11 @@ Args:
     timeout=600,
     background=True,
     covers=[
-        "守望先锋快速模式的英雄强度榜",
+        "某个玩家在守望先锋快速模式下的强度指数图（按他自己近期对局表现打分，不是英雄强度榜）",
     ],
     aliases=[
-        "守望先锋·快速强度榜",
-        "守望先锋·快速模式谁最强",
+        "守望先锋·快速强度",
+        "守望先锋·快速打得怎么样",
     ],
 )
 async def ow_quick_strength(bot: Bot, ev: Event):
@@ -86,11 +86,11 @@ Args:
     timeout=600,
     background=True,
     covers=[
-        "守望先锋竞技模式的英雄强度榜",
+        "某个玩家在守望先锋竞技模式下的强度指数图（按他自己近期对局表现打分，不是英雄强度榜）",
     ],
     aliases=[
-        "守望先锋·竞技强度榜",
-        "守望先锋·竞技模式谁最强",
+        "守望先锋·竞技强度",
+        "守望先锋·排位打得怎么样",
     ],
 )
 async def ow_competitive_strength(bot: Bot, ev: Event):

@@ -194,9 +194,11 @@ async def add_bnet(user_id: str, bot_id: str, bnet_id: str) -> str:
 
     if len(rows) >= MAX_ACCOUNTS:
         return "full"
-    await OverwatchAccount.insert_data(
-        user_id,
-        bot_id,
+    # full_insert_data 直接插一行；insert_data 会先 data_exist 再「update_data(整用户)」，
+    # 并发下（同一人两个窗口同时绑定）第二个请求可能把这个人所有账号一起覆写掉
+    await OverwatchAccount.full_insert_data(
+        user_id=user_id,
+        bot_id=bot_id,
         uid=bnet,
         role_id="",
         token="",
@@ -234,9 +236,12 @@ async def save_credential(
         if len(rows) >= MAX_ACCOUNTS:
             logger.warning(f"[OverwatchStats] 账号已达上限 {MAX_ACCOUNTS}，本次凭据未保存")
             return LoginSave(created=False)
-        await OverwatchAccount.insert_data(
-            user_id,
-            bot_id,
+        # 同上：必须走 full_insert_data。insert_data 命中已存在行时会调用
+        # update_data(user_id, bot_id, ...)，那是「改这个用户的全部行」——并发两条
+        # 登录（群里扫码 + 网页登录同时回来）就会把另一个账号的 token 一起覆盖掉
+        await OverwatchAccount.full_insert_data(
+            user_id=user_id,
+            bot_id=bot_id,
             uid="",
             role_id=str(role_id),
             token=token,

@@ -13,7 +13,7 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from gsuid_core.logger import logger
 
@@ -58,12 +58,25 @@ def _load_state_hint(data_dir: Path) -> str:
     return str(_load_state_payload(data_dir).get("ui_state") or "")
 
 
+def _config_value(config: Any, key: str, default: Any) -> Any:
+    """读一项 GsCore 模型配置的实际值。
+
+    命中的键返回 ``GsConfig``（值在 ``.data`` 里），缺键会按默认值造一个同类对象；
+    两种形态都要能取值，这里统一用 ``getattr(..., "data", default)``。
+    """
+    return getattr(config.get_config(key, default), "data", default)
+
+
 def read_core_ai_credentials() -> dict[str, str]:
     """从 GsCore 的 AI 配置里取一套 OpenAI 兼容凭据。
 
     GsCore 把模型凭据放在 ``data/ai_core/<provider>/<name>.json``，
     这里只认 openai 那一套（后端 Overstats 走 OpenAI 兼容协议）。
     取不到就返回空字典，由调用方决定是否保留用户手填的自定义接口。
+
+    **键名照 GsCore 的模型配置模板写**（``base_url`` / ``api_key`` / ``model_name``）：
+    写成 OpenAI SDK 那套 ``openai_api_base`` 会永远读不到值（``get_config`` 直接按
+    缺键返回默认值），表现为「开了共享凭据也没有锐评」而且日志里只有一句 debug。
     """
     try:
         from gsuid_core.ai_core.configs.provider_config_manager import (
@@ -81,9 +94,9 @@ def read_core_ai_credentials() -> dict[str, str]:
     for name in names:
         try:
             conf = get_provider_config("openai", name)
-            api_base = str(conf.get_config("openai_api_base", "").data or "").strip()
-            keys = conf.get_config("api_key", []).data or []
-            model = str(conf.get_config("model_name", "").data or "").strip()
+            api_base = str(_config_value(conf, "base_url", "") or "").strip()
+            keys = _config_value(conf, "api_key", []) or []
+            model = str(_config_value(conf, "model_name", "") or "").strip()
         except Exception as e:  # noqa: BLE001
             logger.debug(f"[OverwatchStats] 读取模型 {name} 配置失败: {e}")
             continue

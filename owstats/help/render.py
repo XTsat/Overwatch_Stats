@@ -83,7 +83,11 @@ async def render_help() -> bytes | None:
             logger.warning("[OverwatchStats] 帮助图标缺失，使用占位图标")
 
         kwargs: dict[str, object] = {
-            "plugin_name": "OverwatchStats",
+            # 必须用 PLUGIN_NAME：宿主的帮助缓存键就是 plugin_name（图片文件名
+            # ``<plugin_name>_<pm>.jpg`` + 内存 cache），写死字符串会在插件目录改名后
+            # 与 clean_plugin_help(PLUGIN_NAME) 对不上——热重载清不掉旧图，改了帮助
+            # 内容后用户永远看到缓存的那张。
+            "plugin_name": PLUGIN_NAME,
             "plugin_info": {f"v{OverwatchStatsVersion}": ""},
             "plugin_icon": plugin_icon,
             "plugin_help": plugin_help,

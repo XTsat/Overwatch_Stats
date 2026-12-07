@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from gsuid_core.ai_core.models import ToolContext
 from gsuid_core.ai_core.register import ai_tools
+from gsuid_core.models import Event
 from pydantic_ai import RunContext
 
 from . import accounts as acc_db
@@ -17,6 +18,21 @@ from .args import normalize_bnet
 from .commands.account import account_state, format_accounts, switch_account
 from .commands.bind import bind_account
 from .context import is_valid_bnet_id
+
+_NO_EVENT_HINT = (
+    "❌ 这次调用没有关联的用户消息（定时任务 / 后台触发时 ``ctx.deps.ev`` 为空），"
+    "拿不到是谁在问。请让用户在聊天里直接发「{command}」。"
+)
+
+
+def _event(ctx: RunContext[ToolContext]) -> Event | None:
+    """取本次调用对应的用户消息；取不到返回 None（由各工具给出可读提示）。
+
+    ``ToolContext.ev`` 是 ``Optional``：定时任务、主动消息、后台子 Agent 触发的
+    工具调用都没有真实消息事件。直接 ``ctx.deps.ev.user_id`` 会抛 AttributeError，
+    在 AI 侧就是「工具调用失败」，用户只看到一句莫名其妙的报错。
+    """
+    return ctx.deps.ev
 
 
 @ai_tools(
@@ -37,7 +53,9 @@ async def ow_my_accounts(ctx: RunContext[ToolContext]) -> str:
     Args:
         无参数。
     """
-    ev = ctx.deps.ev
+    ev = _event(ctx)
+    if ev is None:
+        return _NO_EVENT_HINT.format(command="ow账号")
     items = await acc_db.list_accounts(ev.user_id, ev.bot_id)
     return format_accounts(items)
 
@@ -63,7 +81,9 @@ async def ow_switch_account(
         index: 账号序号，从 1 开始；先调 ow_my_accounts 看列表。
         confirm: 用户已经明确同意切换时才传 true；否则保持 false。
     """
-    ev = ctx.deps.ev
+    ev = _event(ctx)
+    if ev is None:
+        return _NO_EVENT_HINT.format(command="ow账号 序号")
     items = await acc_db.list_accounts(ev.user_id, ev.bot_id)
     if not items:
         return "你还没有账号，请先发「ow绑定 昵称#12345」"
@@ -115,7 +135,9 @@ async def ow_bind_bnet(
         bnet_id: 战网 ID，形如 "昵称#12345"，严格区分大小写（全角 ＃ 会自动转半角）。
         confirm: 用户明确同意绑定后才传 true；否则保持 false。
     """
-    ev = ctx.deps.ev
+    ev = _event(ctx)
+    if ev is None:
+        return _NO_EVENT_HINT.format(command="ow绑定 昵称#12345")
     target = normalize_bnet(bnet_id)
     if not is_valid_bnet_id(target):
         return "❌ 战网 ID 格式不对，应为「昵称#数字」，例如 玩家#12345（严格区分大小写）"
